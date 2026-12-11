@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {FHE, ebool, euint32, eaddress, externalEuint32} from "@fhevm/solidity/lib/FHE.sol";
+import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
+
+/// @title Last Price: haggle with a trader whose lowest price nobody knows
+/// @notice Every stall has a trader with a hidden "last price" (the floor). The floor is an encrypted random
+/// number drawn onchain, so no person and no server ever sees it while the stall is open. Every player
+/// bargains with the same trader: an offer is sent encrypted, the contract compares it with the floor under
+/// FHE, and only the player who made the offer can read the answer (deal or no deal). When the stall closes,
+/// the floor and the best deal are decrypted publicly and the decryption is verified onchain.
+contract LastPrice is ZamaEthereumConfig {
+    /// @notice Offers one player may make at one stall.
+    uint8 public constant MAX_OFFERS = 3;
+
+    struct Stall {
+        uint32 ask; // the trader's opening price, public
+        uint32 lowest; // the floor is never below this, public
+        uint32 span; // the floor is lowest + a random number below span (a power of two), public
+        uint64 closesAt;
+        uint32 visitors;
+        bool revealRequested;
+        bool closed;
+        euint32 floor; // the trader's last price
+        euint32 best; // lowest accepted offer so far
+        eaddress bestBuyer; // who made it
+        uint32 floorClear; // set when the stall is closed
+        uint32 bestClear; // set when the stall is closed, 0 if nobody got a deal
+        address bestBuyerClear;
+    }
+
+    struct Visit {
+        uint8 offers;
+        bool walked;
+        ebool done; // the player already has a deal
+        ebool lastAnswer; // answer to the last offer
+        ebool calledBack; // answer to walking away
+        euint32 lastOffer;
+        euint32 paid; // the price the player bought at, 0 if no deal
+    }
+
+    Stall[] private _stalls;
+    mapping(uint256 stallId => mapping(address player => Visit)) private _visits;
+
+    event StallOpened(uint256 indexed stallId, uint32 ask, uint32 lowest, uint32 span, uint64 closesAt);
+    event OfferMade(uint256 indexed stallId, address indexed player, uint8 offerNumber);
+    event WalkedAway(uint256 indexed stallId, address indexed player);
+    event RevealRequested(uint256 indexed stallId);
+    event StallClosed(uint256 indexed stallId, uint32 floor, uint32 best, address bestBuyer);
+
+    error BadStall();
+    error StallShut();
+    error StallStillOpen();
+    error NoOffersLeft();
+    error NothingToWalkFrom();
+    error AlreadyWalked();
+    error RevealNotRequested();
+    error AlreadyRequested();
+    error BadRange();
+
+    /// @notice Open a stall. Anyone can: the trader's price is drawn by the chain, so the opener learns nothing.
+    /// @param ask the opening price shown to players
+    /// @param lowest the least the floor can be
+    /// @param span the width of the floor's range, a power of two; the floor is in [lowest, lowest + span)
+    /// @param duration seconds the stall stays open
+    function openStall(uint32 ask, uint32 lowest, uint32 span, uint64 duration) external returns (uint256 stallId) {
+        if (span < 2 || (span & (span - 1)) != 0) revert BadRange();
+        if (uint256(lowest) + span > ask || duration == 0) revert BadRange();
+
+        stallId = _stalls.length;
+        Stall storage s = _stalls.push();
+        s.ask = ask;
+        s.lowest = lowest;
+        s.span = span;
+        s.closesAt = uint64(block.timestamp) + duration;
+
+        s.floor = FHE.add(FHE.randEuint32(span), lowest);
+        s.best = FHE.asEuint32(0);
+        s.bestBuyer = FHE.asEaddress(address(0));
+        FHE.allowThis(s.floor);
+        FHE.allowThis(s.best);
+        FHE.allowThis(s.bestBuyer);
+
+        emit StallOpened(stallId, ask, lowest, span, s.closesAt);
+    }
+
+    /// @notice Make a sealed offer. Only the caller can decrypt the answer.
+    /// @dev A deal is final: the first accepted offer is the price paid, later offers change nothing.
+    function offer(uint256 stallId, externalEuint32 encryptedOffer, bytes calldata inputProof) external {
+        Stall storage s = _open(stallId);
+        Visit storage v = _visits[stallId][msg.sender];
+        if (v.offers >= MAX_OFFERS) revert NoOffersLeft();
+
+        if (v.offers == 0) {
+            s.visitors++;
+            v.done = FHE.asEbool(false);
+            v.paid = FHE.asEuint32(0);
+        }
+        v.offers++;
+
+        euint32 amount = FHE.fromExternal(encryptedOffer, inputProof);
+        // The trader takes any offer at or above the floor, unless this player already bought.
+        ebool deal = FHE.and(FHE.le(s.floor, amount), FHE.not(v.done));
+
+        v.paid = FHE.select(deal, amount, v.paid);
+        v.done = FHE.or(v.done, deal);
+        v.lastAnswer = deal;
+        v.lastOffer = amount;
+
+        // Best deal of the stall: the lowest accepted price, first come first served on ties.
+        ebool better = FHE.and(deal, FHE.or(FHE.eq(s.best, 0), FHE.lt(amount, s.best)));
+        s.best = FHE.select(better, amount, s.best);
+        s.bestBuyer = FHE.select(better, FHE.asEaddress(msg.sender), s.bestBuyer);
+
+        FHE.allowThis(v.paid);
+        FHE.allowThis(v.done);
+        FHE.allowThis(v.lastAnswer);
+        FHE.allowThis(v.lastOffer);
+        FHE.allowThis(s.best);
+        FHE.allowThis(s.bestBuyer);
+        FHE.allow(v.lastAnswer, msg.sender);
+        FHE.allow(v.paid, msg.sender);
+
+        emit OfferMade(stallId, msg.sender, v.offers);
+    }
+
+    /// @notice Walk away, once. The trader calls you back only if your last offer was close to the floor
+    /// (within an eighth of the range). Only the caller can decrypt whether they were called back.
+    function walkAway(uint256 stallId) external {
+        Stall storage s = _open(stallId);
+        Visit storage v = _visits[stallId][msg.sender];
+        if (v.offers == 0) revert NothingToWalkFrom();
+        if (v.walked) revert AlreadyWalked();
+        v.walked = true;
+
+        // lastOffer + span/8 >= floor, and no deal yet. Offers and the floor are far below 2^32, so no overflow.
+        ebool close = FHE.le(s.floor, FHE.add(v.lastOffer, s.span / 8));
+        v.calledBack = FHE.and(close, FHE.not(v.done));
+        FHE.allowThis(v.calledBack);
+        FHE.allow(v.calledBack, msg.sender);
+
+        emit WalkedAway(stallId, msg.sender);
+    }
+
+    /// @notice After closing time, anyone can ask for the floor and the best deal to be decrypted publicly.
+    function requestReveal(uint256 stallId) external {
+        if (stallId >= _stalls.length) revert BadStall();
+        Stall storage s = _stalls[stallId];
+        if (block.timestamp < s.closesAt) revert StallStillOpen();
+        if (s.revealRequested) revert AlreadyRequested();
+        s.revealRequested = true;
+
+        FHE.makePubliclyDecryptable(s.floor);
+        FHE.makePubliclyDecryptable(s.best);
+        FHE.makePubliclyDecryptable(s.bestBuyer);
+
+        emit RevealRequested(stallId);
+    }
+
+    /// @notice Close the stall with the decrypted values. Reverts unless Zama's KMS signed exactly these values.
+    function closeStall(uint256 stallId, bytes calldata abiEncodedCleartexts, bytes calldata decryptionProof) external {
+        if (stallId >= _stalls.length) revert BadStall();
+        Stall storage s = _stalls[stallId];
+        if (!s.revealRequested) revert RevealNotRequested();
+        if (s.closed) revert StallShut();
+
+        bytes32[] memory handles = new bytes32[](3);
+        handles[0] = FHE.toBytes32(s.floor);
+        handles[1] = FHE.toBytes32(s.best);
+        handles[2] = FHE.toBytes32(s.bestBuyer);
+        FHE.checkSignatures(handles, abiEncodedCleartexts, decryptionProof);
+
+        (uint32 floorClear, uint32 bestClear, address bestBuyerClear) = abi.decode(
+            abiEncodedCleartexts,
+            (uint32, uint32, address)
+        );
+        s.closed = true;
+        s.floorClear = floorClear;
+        s.bestClear = bestClear;
+        s.bestBuyerClear = bestBuyerClear;
+
+        emit StallClosed(stallId, floorClear, bestClear, bestBuyerClear);
+    }
+
+    // ---- views ----
+
+    function stallCount() external view returns (uint256) {
+        return _stalls.length;
+    }
+
+    /// @notice Public facts about a stall. floor, best and bestBuyer are zero until the stall is closed.
+    function stallInfo(
+        uint256 stallId
+    )
+        external
+        view
+        returns (
+            uint32 ask,
+            uint32 lowest,
+            uint32 span,
+            uint64 closesAt,
+            uint32 visitors,
+            bool revealRequested,
+            bool closed,
+            uint32 floor,
+            uint32 best,
+            address bestBuyer
+        )
+    {
+        if (stallId >= _stalls.length) revert BadStall();
+        Stall storage s = _stalls[stallId];
+        return (
+            s.ask,
+            s.lowest,
+            s.span,
+            s.closesAt,
+            s.visitors,
+            s.revealRequested,
+            s.closed,
+            s.floorClear,
+            s.bestClear,
+            s.bestBuyerClear
+        );
+    }
+
+    /// @notice The three encrypted handles of a stall, in the order closeStall checks them.
+    function stallHandles(uint256 stallId) external view returns (euint32 floor, euint32 best, eaddress bestBuyer) {
+        if (stallId >= _stalls.length) revert BadStall();
+        Stall storage s = _stalls[stallId];
+        return (s.floor, s.best, s.bestBuyer);
+    }
+
+    /// @notice A player's visit. The encrypted answers can be decrypted only by that player.
+    function visitOf(
+        uint256 stallId,
+        address player
+    ) external view returns (uint8 offers, bool walked, ebool lastAnswer, ebool calledBack, euint32 paid) {
+        Visit storage v = _visits[stallId][player];
+        return (v.offers, v.walked, v.lastAnswer, v.calledBack, v.paid);
+    }
+
+    function _open(uint256 stallId) private view returns (Stall storage s) {
+        if (stallId >= _stalls.length) revert BadStall();
+        s = _stalls[stallId];
+        if (block.timestamp >= s.closesAt) revert StallShut();
+    }
+}
