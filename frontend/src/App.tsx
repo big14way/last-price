@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { formatEther } from "ethers";
 import { StallArt } from "./components/StallArt";
 import { eth } from "./lib/chain";
-import { CONTRACT, EXPLORER, GOODS, MAX_OFFERS, REPO, goodsOf, naira, short, type Goods } from "./lib/config";
+import { CONTRACT, EXPLORER, GOODS, MAX_OFFERS, NAIRA, REPO, goodsOf, naira, short, type Goods } from "./lib/config";
 import { line, verdict } from "./lib/lines";
 import { useGame, type Busy, type Notes, type Stall } from "./lib/useGame";
 
@@ -147,8 +147,21 @@ function RangeLine({ stall, notes, value, floor }: { stall: Stall; notes: Notes;
 }
 
 export default function App() {
-  const { g, enter, offer, walk, settle, again, dismissError, findCloseTx, openStale, offersLeft, hasDeal, paid } =
-    useGame();
+  const {
+    g,
+    enter,
+    offer,
+    walk,
+    settle,
+    again,
+    newDay,
+    dismissError,
+    findCloseTx,
+    openStale,
+    offersLeft,
+    hasDeal,
+    paid,
+  } = useGame();
   const now = useNow();
   const view = g.stall ?? g.next;
   const goods = goodsFor(view);
@@ -191,7 +204,8 @@ export default function App() {
 
   const canOffer = !!stall && !shut && !g.visit.left && !hasDeal && offersLeft > 0;
   const canWalk = canOffer && g.visit.offers > 0 && !g.visit.walked;
-  const amountOk = !!stall && Number.isInteger(amount) && amount >= 1 && amount <= stall.ask;
+  const tooMuch = g.purse != null && amount > g.purse; // the token would move nothing, so she could not say yes
+  const amountOk = !!stall && Number.isInteger(amount) && amount >= 1 && amount <= stall.ask && !tooMuch;
 
   return (
     <div className="page">
@@ -203,6 +217,17 @@ export default function App() {
           <a href="#how">How it works</a>
           <a href="#ledger">Today's market</a>
           <span className="chip net">Sepolia testnet</span>
+          {g.address && g.purse != null && (
+            <a
+              className="chip purse"
+              href={`${EXPLORER}/address/${NAIRA}`}
+              target="_blank"
+              rel="noreferrer"
+              title="Market Naira, a confidential ERC-7984 token. Your balance is encrypted onchain and only your key can read it."
+            >
+              Purse {naira(g.purse)} <em>· only you can read this</em>
+            </a>
+          )}
           {g.address && (
             <a
               className="chip"
@@ -262,6 +287,10 @@ export default function App() {
                   <b>At or above it:</b> deal, and it is final.
                 </li>
                 <li>
+                  <b>You pay from a private purse:</b> ₦60,000 of market naira, a confidential token. Nobody sees what
+                  you paid or what you have left.
+                </li>
+                <li>
                   <b>At closing:</b> her price is opened for everyone, and the lowest deal wins the pot.
                 </li>
               </ul>
@@ -277,7 +306,7 @@ export default function App() {
               <p className="fine">
                 No wallet, no sign-up. We make a game key in your browser and give it free test ETH. Every buyer pays
                 0.0001 of it with the first offer: half goes into the stall's pot, half is stall rent nobody gets back.
-                A round takes about two minutes.
+                A round takes two to four minutes.
               </p>
             </div>
           )}
@@ -356,6 +385,11 @@ export default function App() {
                       I'm done, open her price
                     </button>
                   </div>
+                  {tooMuch && (
+                    <p className="fine warn">
+                      Your purse holds {naira(g.purse!)}. Offer that or less: she cannot take money you do not have.
+                    </p>
+                  )}
                   <p className="fine">
                     Walk away once: she calls you back only if your last offer was within {naira(band)} of her price.
                     The lowest deal at the stall wins the pot
@@ -408,6 +442,8 @@ export default function App() {
                   goods={goods}
                   closeTx={g.notes.closeTx ?? closeTx}
                   again={again}
+                  newDay={newDay}
+                  purse={g.purse}
                   busy={!!g.busy}
                 />
               )}
@@ -443,10 +479,11 @@ export default function App() {
           </article>
           <article>
             <span className="num">2</span>
-            <h3>Your offer leaves your browser sealed</h3>
+            <h3>Your offer and your money stay sealed</h3>
             <p>
-              The contract compares your encrypted offer with her encrypted price and stores an encrypted answer. Only
-              your key can decrypt “deal” or “no deal”. Other buyers learn nothing from your bargaining.
+              The contract compares your encrypted offer with her encrypted price and stores an answer only your key can
+              decrypt. A deal is paid in market naira, an ERC-7984 confidential token: the transfer is encrypted whether
+              she said yes or no, so nobody watching can tell who bought, or for how much.
             </p>
           </article>
           <article>
@@ -502,9 +539,13 @@ function Result(p: {
   goods: Goods;
   closeTx: string | null;
   again: () => void;
+  newDay: () => void;
+  purse: number | null;
   busy: boolean;
 }) {
   const { stall, notes, paid, me, goods } = p;
+  const dealTx = notes.offers.find((o) => o.deal)?.tx;
+  const broke = p.purse != null && p.purse < 6000; // not enough left for even the cheapest goods at their dearest
   const iWon = !!me && stall.best > 0 && stall.bestBuyer.toLowerCase() === me.toLowerCase();
   const over = paid != null ? paid - stall.floor : null;
   const v = over != null ? verdict(over, stall.span) : null;
@@ -551,10 +592,44 @@ function Result(p: {
           <>Nobody reached her price at this stall, so the pot of {pot(stall.pot)} moves to the next stall.</>
         )}
       </p>
+      {p.purse != null && (
+        <p className="purse-line">
+          {paid != null ? (
+            <>
+              <b>{naira(paid)}</b> left your purse as an encrypted transfer of market naira
+              {dealTx && (
+                <>
+                  {" "}
+                  (
+                  <a href={`${EXPLORER}/tx/${dealTx}#eventlog`} target="_blank" rel="noreferrer">
+                    look for the amount
+                  </a>
+                  : there is none to see)
+                </>
+              )}
+              .{" "}
+            </>
+          ) : (
+            <>Nothing left your purse. </>
+          )}
+          You have <b>{naira(p.purse)}</b> left, and only your key can read that.
+          {broke && " That will not buy much more."}
+        </p>
+      )}
       <div className="row">
         <button className="btn primary big" onClick={p.again} disabled={p.busy}>
           Bargain again
         </button>
+        {broke && (
+          <button
+            className="btn ghost"
+            onClick={p.newDay}
+            disabled={p.busy}
+            title="A new game key with a fresh purse of ₦60,000"
+          >
+            New market day
+          </button>
+        )}
         <a
           className="btn ghost"
           href={`https://x.com/intent/post?text=${encodeURIComponent(share)}&url=${encodeURIComponent(SITE)}`}

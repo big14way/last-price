@@ -1,12 +1,16 @@
-export const CONTRACT = "0x3A15C445b5973655C237E43654f71f728c924b8a";
-export const DEPLOY_BLOCK = 12321025;
+export const CONTRACT = "0x95443F01Be903b9CCF5f03a125221C0C5ABfE17a";
+export const DEPLOY_BLOCK = 12323091;
+/** Market Naira, the ERC-7984 confidential token deals are paid in. Deployed by the game contract (its `naira()`). */
+export const NAIRA = "0xDed09312b8c079f3f1560134aed2EfE5b6A5509b";
+/** What every buyer's purse starts with. Same as PURSE in the token. */
+export const PURSE = 60_000;
 export const CHAIN_ID = 11155111;
 export const RPC_URL = "https://ethereum-sepolia-rpc.publicnode.com";
 export const EXPLORER = "https://sepolia.etherscan.io";
 export const REPO = "https://github.com/big14way/last-price";
 
 /** A new stall stays open this long. It shuts earlier when every visitor has left. */
-export const STALL_SECONDS = 420;
+export const STALL_SECONDS = 600;
 /** Do not walk into a stall that closes sooner than this. */
 export const MIN_SECONDS_TO_JOIN = 150;
 export const MAX_OFFERS = 3;
@@ -42,6 +46,11 @@ export const ABI = [
   "error AlreadyRequested()",
   "error BadRange()",
   "error WrongFee()",
+];
+
+export const NAIRA_ABI = [
+  "function hasPurse(address buyer) view returns (bool)",
+  "function confidentialBalanceOf(address account) view returns (bytes32)",
 ];
 
 export type Goods = {

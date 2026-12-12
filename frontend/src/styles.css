@@ -1046,3 +1046,23 @@ button {
   color: var(--ink);
   opacity: 0.75;
 }
+
+.chip.purse {
+  background: var(--sun, #ffc22e);
+}
+.chip.purse em {
+  font-style: normal;
+  opacity: 0.75;
+}
+.fine.warn {
+  color: #b3261e;
+  font-weight: 600;
+}
+.purse-line {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border: 2px dashed var(--ink);
+  border-radius: 12px;
+  background: #fff8e6;
+  font-size: 15px;
+}

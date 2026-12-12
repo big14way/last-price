@@ -1,5 +1,5 @@
 import { Contract, JsonRpcProvider, Wallet, formatEther, type ContractTransactionReceipt } from "ethers";
-import { ABI, CHAIN_ID, CONTRACT, RPC_URL } from "./config";
+import { ABI, CHAIN_ID, CONTRACT, NAIRA, NAIRA_ABI, RPC_URL } from "./config";
 
 const KEY_SLOT = "lastprice:key";
 
@@ -20,8 +20,11 @@ export function playerWallet(): Wallet {
 }
 
 export const hasPlayerKey = () => !!localStorage.getItem(KEY_SLOT);
+/** Throws the game key away. The next visit makes a new one, which gets a fresh purse. */
+export const forgetPlayerKey = () => localStorage.removeItem(KEY_SLOT);
 
 export const reader = new Contract(CONTRACT, ABI, provider);
+export const nairaReader = new Contract(NAIRA, NAIRA_ABI, provider);
 export const writer = (w: Wallet) => new Contract(CONTRACT, ABI, w);
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -153,7 +156,10 @@ export const MIN_BALANCE = 300_000_000_000_000n; // 0.0003 ETH: one entry fee pl
  * Asks the faucet for gas money. With `open`, the faucet also opens a fresh stall at the same time and
  * returns that transaction's hash, so a new player does not wait for two transactions in a row.
  */
-export async function askFaucet(address: string, open = false): Promise<{ ok: boolean; reason?: string; openHash?: string }> {
+export async function askFaucet(
+  address: string,
+  open = false,
+): Promise<{ ok: boolean; reason?: string; openHash?: string }> {
   try {
     const r = await fetch("/api/faucet", {
       method: "POST",

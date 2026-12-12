@@ -4,7 +4,9 @@ import {
   MIN_BALANCE,
   askFaucet,
   balanceOf,
+  forgetPlayerKey,
   hasPlayerKey,
+  nairaReader,
   playerWallet,
   provider,
   readUntil,
@@ -14,7 +16,17 @@ import {
   send,
   sleep,
 } from "./chain";
-import { CONTRACT, DEPLOY_BLOCK, ENTRY_FEE, GOODS, MAX_OFFERS, MIN_SECONDS_TO_JOIN, STALL_SECONDS, naira } from "./config";
+import {
+  CONTRACT,
+  DEPLOY_BLOCK,
+  ENTRY_FEE,
+  GOODS,
+  MAX_OFFERS,
+  MIN_SECONDS_TO_JOIN,
+  PURSE,
+  STALL_SECONDS,
+  naira,
+} from "./config";
 import { ZERO_HANDLE, fhe, readPrivate, readPublic, sealOffer } from "./fhe";
 
 export type Stall = {
@@ -49,13 +61,21 @@ export type Notes = {
 
 export type Visit = { offers: number; walked: boolean; left: boolean };
 
-export type Step = { label: string; note?: string; link?: string; state: "todo" | "doing" | "done"; startedAt?: number; ms?: number };
+export type Step = {
+  label: string;
+  note?: string;
+  link?: string;
+  state: "todo" | "doing" | "done";
+  startedAt?: number;
+  ms?: number;
+};
 export type Busy = { kind: "enter" | "offer" | "walk" | "settle"; title: string; steps: Step[] };
 export type Moment = "hello" | "ready" | "nodeal" | "deal" | "callback" | "nocallback" | "leaving" | "closed";
 
 export type Game = {
   address: string | null;
   balance: bigint | null;
+  purse: number | null; // Market Naira left, decrypted with this player's key; null until it has been read
   stall: Stall | null; // the stall this player is at
   next: Stall | null; // an open stall a newcomer would walk into
   visit: Visit;
@@ -81,7 +101,8 @@ function loadNotes(id: number, address: string): Notes {
   }
   return emptyNotes();
 }
-const saveNotes = (id: number, address: string, n: Notes) => localStorage.setItem(notesKey(id, address), JSON.stringify(n));
+const saveNotes = (id: number, address: string, n: Notes) =>
+  localStorage.setItem(notesKey(id, address), JSON.stringify(n));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toStall(id: number, r: any, pot: bigint): Stall {
@@ -117,6 +138,14 @@ async function fetchVisit(id: number, address: string) {
   };
 }
 
+/** The player's purse as the token stores it: an encrypted balance handle, once the purse has been given. */
+async function fetchPurse(address: string) {
+  const [has, handle] = await retry(() =>
+    Promise.all([nairaReader.hasPurse(address), nairaReader.confidentialBalanceOf(address)]),
+  );
+  return { has: has as boolean, handle: handle as string };
+}
+
 async function fetchLedger(): Promise<Stall[]> {
   const count = Number(await retry(() => reader.stallCount()));
   const ids = Array.from({ length: Math.min(count, 12) }, (_, i) => count - 1 - i);
@@ -136,7 +165,8 @@ function friendly(e: unknown): string {
   if (code === "CALL_EXCEPTION") return "That transaction failed onchain. Nothing was lost. Try again.";
   if (code === "INSUFFICIENT_FUNDS") return "Your game key ran out of gas money. Reload the page to top it up.";
   const msg = (e as Error)?.message ?? String(e);
-  if (/fetch|network|timeout|ENOTFOUND|Failed to/i.test(msg)) return "The network dropped. Check your connection and try again.";
+  if (/fetch|network|timeout|ENOTFOUND|Failed to/i.test(msg))
+    return "The network dropped. Check your connection and try again.";
   return msg.length > 180 ? msg.slice(0, 180) + "…" : msg;
 }
 
@@ -144,6 +174,7 @@ export function useGame() {
   const [g, setG] = useState<Game>({
     address: hasPlayerKey() ? playerWallet().address : null,
     balance: null,
+    purse: null,
     stall: null,
     next: null,
     visit: emptyVisit(),
@@ -188,7 +219,10 @@ export function useGame() {
     [patch],
   );
 
-  const time = useCallback((key: string, ms: number) => setG((prev) => ({ ...prev, timings: { ...prev.timings, [key]: ms } })), []);
+  const time = useCallback(
+    (key: string, ms: number) => setG((prev) => ({ ...prev, timings: { ...prev.timings, [key]: ms } })),
+    [],
+  );
 
   const refresh = useCallback(async () => {
     const ledger = await fetchLedger();
@@ -200,6 +234,23 @@ export function useGame() {
     patch({ ledger, stall, next, balance });
     return { ledger, next };
   }, [patch]);
+
+  /** Reads the purse with the player's key. Before the first offer there is no purse onchain yet: it comes with it. */
+  const purseHandle = useRef("");
+  const refreshPurse = useCallback(
+    async (w: Wallet) => {
+      const p = await fetchPurse(w.address);
+      if (!p.has || p.handle === ZERO_HANDLE) {
+        patch({ purse: PURSE });
+        return;
+      }
+      if (p.handle === purseHandle.current && ref.current.purse != null) return;
+      const [left] = (await readPrivate(w, [p.handle], [p.handle])) as [bigint];
+      purseHandle.current = p.handle;
+      patch({ purse: Number(left) });
+    },
+    [patch],
+  );
 
   /** Sits the player down at a stall and restores what this browser remembers about the visit. */
   const sitAt = useCallback(
@@ -216,8 +267,9 @@ export function useGame() {
       }
       saveNotes(stall.id, w.address, notes);
       patch({ stall, visit: onchain.visit, notes, entered: true });
+      refreshPurse(w).catch(() => {}); // in the background: it is not needed to start bargaining
     },
-    [patch],
+    [patch, refreshPurse],
   );
 
   // First load: warm up the encryption library, read the market, and pick up an unfinished visit.
@@ -228,6 +280,7 @@ export function useGame() {
         const { ledger } = await refresh();
         if (!hasPlayerKey()) return;
         const w = playerWallet();
+        refreshPurse(w).catch(() => {});
         for (const s of ledger.slice(0, 4)) {
           if (s.closed) continue;
           const v = await fetchVisit(s.id, w.address);
@@ -276,7 +329,11 @@ export function useGame() {
         const run = runner("enter", "Walking into the market", [
           { label: "Make your game key", note: "Made in this browser. No wallet to install.", state: "todo" },
           { label: "Get gas money from our faucet", note: "A little Sepolia test ETH, free.", state: "todo" },
-          { label: "Load Zama's encryption", note: "It runs in this page, so your offers leave it already sealed.", state: "todo" },
+          {
+            label: "Load Zama's encryption",
+            note: "It runs in this page, so your offers leave it already sealed.",
+            state: "todo",
+          },
           { label: joinId != null ? "Join the stall" : "She sets up and picks her secret price", state: "todo" },
         ]);
 
@@ -313,13 +370,21 @@ export function useGame() {
         const { ledger } = await refresh();
         const target = joinId != null ? ledger.find((s) => s.id === joinId && joinable(s)) : undefined;
         if (target) {
-          run.done(3, { note: `Stall ${target.id} is open, with ${target.visitors} ${target.visitors === 1 ? "buyer" : "buyers"} so far.` });
+          run.done(3, {
+            note: `Stall ${target.id} is open, with ${target.visitors} ${target.visitors === 1 ? "buyer" : "buyers"} so far.`,
+          });
           await sitAt(w, target);
         } else {
           const count = Number(await retry(() => reader.stallCount()));
           const goods = GOODS[count % GOODS.length];
-          run.note(3, { label: "She sets up and picks her secret price", note: "The chain draws a random number and encrypts it. Nobody sees it." });
-          if (joinId != null) run.note(3, { note: "That stall has just closed, so she opens a fresh one. The chain draws a new secret price." });
+          run.note(3, {
+            label: "She sets up and picks her secret price",
+            note: "The chain draws a random number and encrypts it. Nobody sees it.",
+          });
+          if (joinId != null)
+            run.note(3, {
+              note: "That stall has just closed, so she opens a fresh one. The chain draws a new secret price.",
+            });
           let openTx = "";
           let rc = null;
           if (openedForUs) {
@@ -364,10 +429,22 @@ export function useGame() {
         if (!stall) return;
         const w = playerWallet();
         const run = runner("offer", `Offering ${naira(amount)}`, [
-          { label: "Seal your offer", note: "Encrypted in your browser. The number itself never leaves this page.", state: "todo" },
+          {
+            label: "Seal your offer",
+            note: "Encrypted in your browser. The number itself never leaves this page.",
+            state: "todo",
+          },
           { label: "Hand it to her", note: "A transaction on Sepolia carries the sealed offer.", state: "todo" },
-          { label: "She compares it with her hidden price", note: "The contract compares two encrypted numbers. It never sees either.", state: "todo" },
-          { label: "Read her answer", note: "Only your key can decrypt it.", state: "todo" },
+          {
+            label: "She compares it with her hidden price",
+            note: "The contract compares two encrypted numbers. If it is a deal, your purse pays her an encrypted amount.",
+            state: "todo",
+          },
+          {
+            label: "Read her answer",
+            note: "Only your key can decrypt it, and what is left in your purse.",
+            state: "todo",
+          },
         ]);
 
         run.start(0);
@@ -396,14 +473,32 @@ export function useGame() {
           () => fetchVisit(stall.id, w.address),
           (x) => x.visit.offers >= made,
         );
-        const [deal] = (await readPrivate(w, [v.lastAnswer])) as [boolean];
+        // Every offer writes a new encrypted balance, deal or not. Her answer and what is left in the purse are
+        // decrypted in one request. If the new balance cannot be found, the answer is read alone.
+        const before = purseHandle.current;
+        const p = await readUntil(
+          () => fetchPurse(w.address),
+          (x) => x.has && x.handle !== ZERO_HANDLE && x.handle !== before,
+          6,
+        ).catch(() => null);
+        const fresh = !!p && p.has && p.handle !== ZERO_HANDLE && p.handle !== before;
+        let deal: boolean;
+        if (fresh) {
+          const [d, left] = (await readPrivate(w, [v.lastAnswer, p.handle], [p.handle])) as [boolean, bigint];
+          deal = d;
+          purseHandle.current = p.handle;
+          patch({ purse: Number(left) });
+        } else {
+          [deal] = (await readPrivate(w, [v.lastAnswer])) as [boolean];
+          refreshPurse(w).catch(() => {});
+        }
         time("answer", run.done(3));
 
         const next: Notes = { ...notes, offers: [...notes.offers, { amount, deal, tx: hash }] };
         saveNotes(stall.id, w.address, next);
         patch({ visit: v.visit, notes: next, moment: deal ? "deal" : "nodeal" });
       }),
-    [guarded, runner, patch, time],
+    [guarded, runner, patch, time, refreshPurse],
   );
 
   /** Turn your back once. She calls you back only if your last offer was close to her price. */
@@ -415,7 +510,11 @@ export function useGame() {
         const w = playerWallet();
         const run = runner("walk", "Walking away", [
           { label: "Turn your back", note: "One transaction. You can do this once per stall.", state: "todo" },
-          { label: "Listen for her voice", note: "Whether she calls you back is encrypted too. Only you can read it.", state: "todo" },
+          {
+            label: "Listen for her voice",
+            note: "Whether she calls you back is encrypted too. Only you can read it.",
+            state: "todo",
+          },
         ]);
         run.start(0);
         let hash = "";
@@ -451,14 +550,27 @@ export function useGame() {
         const id = start.stall.id;
         let stall = await fetchStall(id);
         let notes = start.notes;
-        const mustLeave = !start.visit.left && start.visit.offers > 0 && !stall.revealRequested && stall.closesAt > nowSec() + 20;
+        const mustLeave =
+          !start.visit.left && start.visit.offers > 0 && !stall.revealRequested && stall.closesAt > nowSec() + 20;
         // True when this browser is the natural one to close the stall: its leaving shut it, or it is still
         // at the stall at closing time. A buyer who left earlier lets the others go first.
         let iShutIt = !mustLeave && !start.visit.left;
         const run = runner("settle", "Closing the stall", [
-          { label: mustLeave ? "Tell her you are done" : "Closing time", note: "When every buyer has left, the stall shuts.", state: "todo" },
-          { label: "Zama's KMS opens her price", note: "The key holders decrypt her price and the best deal, and sign them.", state: "todo" },
-          { label: "The contract checks the signatures", note: "It refuses any number the KMS did not sign.", state: "todo" },
+          {
+            label: mustLeave ? "Tell her you are done" : "Closing time",
+            note: "When every buyer has left, the stall shuts.",
+            state: "todo",
+          },
+          {
+            label: "Zama's KMS opens her price",
+            note: "The key holders decrypt her price and the best deal, and sign them.",
+            state: "todo",
+          },
+          {
+            label: "The contract checks the signatures",
+            note: "It refuses any number the KMS did not sign.",
+            state: "todo",
+          },
         ]);
 
         run.start(0);
@@ -516,7 +628,10 @@ export function useGame() {
             const h = await retry(() => reader.stallHandles(id));
             return [h.floor, h.best, h.bestBuyer];
           });
-          time("reveal", run.done(1, { note: `Her last price was ${naira(revealed.floor)}. Now the contract checks it.` }));
+          time(
+            "reveal",
+            run.done(1, { note: `Her last price was ${naira(revealed.floor)}. Now the contract checks it.` }),
+          );
 
           run.start(2);
           try {
@@ -561,8 +676,16 @@ export function useGame() {
         const run = runner("settle", `Opening the price of stall ${id}`, [
           { label: "Gas money and encryption", state: "todo" },
           { label: "Ask for the reveal", note: "Closing time has passed, so anyone may ask.", state: "todo" },
-          { label: "Zama's KMS opens her price", note: "The key holders decrypt her price and the best deal, and sign them.", state: "todo" },
-          { label: "The contract checks the signatures", note: "It refuses any number the KMS did not sign.", state: "todo" },
+          {
+            label: "Zama's KMS opens her price",
+            note: "The key holders decrypt her price and the best deal, and sign them.",
+            state: "todo",
+          },
+          {
+            label: "The contract checks the signatures",
+            note: "It refuses any number the KMS did not sign.",
+            state: "todo",
+          },
         ]);
         run.start(0);
         const w = playerWallet();
@@ -575,7 +698,8 @@ export function useGame() {
             await sleep(2500);
             balance = await balanceOf(w.address);
           }
-          if (balance < MIN_BALANCE) throw new Error(`No gas money arrived. You can send a little Sepolia ETH to ${w.address} and try again.`);
+          if (balance < MIN_BALANCE)
+            throw new Error(`No gas money arrived. You can send a little Sepolia ETH to ${w.address} and try again.`);
         }
         await fhe();
         run.done(0);
@@ -638,6 +762,25 @@ export function useGame() {
     setTimeout(() => enter(), 0);
   }, [patch, enter]);
 
+  /** A new market day: a new game key, and with it a fresh purse. The old key and what it bought stay onchain. */
+  const newDay = useCallback(() => {
+    forgetPlayerKey();
+    purseHandle.current = "";
+    settleFailed.current = 0;
+    patch({
+      address: null,
+      balance: null,
+      purse: null,
+      stall: null,
+      visit: emptyVisit(),
+      notes: emptyNotes(),
+      entered: false,
+      moment: "hello",
+      error: null,
+    });
+    setTimeout(() => enter(), 0);
+  }, [patch, enter]);
+
   const retrySettle = useCallback(() => {
     settleFailed.current = 0;
     settle();
@@ -650,5 +793,19 @@ export function useGame() {
   const paid = dealOffer?.amount ?? (g.notes.paid && g.notes.paid > 0 ? g.notes.paid : null);
   const hasDeal = !!dealOffer || (g.notes.paid ?? 0) > 0;
 
-  return { g, enter, offer, walk, settle: retrySettle, again, dismissError, findCloseTx, openStale, offersLeft, hasDeal, paid };
+  return {
+    g,
+    enter,
+    offer,
+    walk,
+    settle: retrySettle,
+    again,
+    newDay,
+    dismissError,
+    findCloseTx,
+    openStale,
+    offersLeft,
+    hasDeal,
+    paid,
+  };
 }

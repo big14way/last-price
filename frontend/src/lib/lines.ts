@@ -21,7 +21,11 @@ export function line(o: {
 }): Line {
   const { moment, goods, ask, offersMade, lastAmount, paid, floor, band } = o;
   if (o.thinking) {
-    return { say: "Hmm… make I check my book.", means: "Your sealed offer is being compared with her hidden price.", mood: "thinking" };
+    return {
+      say: "Hmm… make I check my book.",
+      means: "Your sealed offer is being compared with her hidden price.",
+      mood: "thinking",
+    };
   }
   switch (moment) {
     case "hello":
@@ -68,7 +72,11 @@ export function line(o: {
         mood: "shrug",
       };
     case "leaving":
-      return { say: "Okay o. Make I pack my market.", means: "The stall is closing. Her price is about to be opened.", mood: "shrug" };
+      return {
+        say: "Okay o. Make I pack my market.",
+        means: "The stall is closing. Her price is about to be opened.",
+        mood: "shrug",
+      };
     case "closed":
       return {
         say: floor ? `Market don close. My real last price na ${naira(floor)}.` : "Market don close.",

@@ -12,7 +12,7 @@ const PER_HOUR = 5;
 // For a new player the faucet also opens a fresh stall in the same breath, so the two transactions confirm
 // side by side instead of one after the other. Anyone may open a stall: the opener learns nothing about the price.
 // These mirror src/lib/config.ts.
-const GAME = "0x3A15C445b5973655C237E43654f71f728c924b8a";
+const GAME = "0x95443F01Be903b9CCF5f03a125221C0C5ABfE17a";
 const GAME_ABI = [
   "function stallCount() view returns (uint256)",
   "function openStall(uint32 ask, uint32 lowest, uint32 span, uint64 duration) returns (uint256)",
@@ -23,7 +23,7 @@ const GOODS = [
   [25000, 8000, 16384],
   [12000, 4000, 4096],
 ];
-const STALL_SECONDS = 420;
+const STALL_SECONDS = 600;
 
 const hits = new Map<string, number[]>();
 
@@ -44,7 +44,9 @@ export default async function handler(req: any, res: any) {
   const address = body?.address;
   if (typeof address !== "string" || !isAddress(address)) return res.status(400).json({ error: "Bad address." });
 
-  const ip = String(req.headers?.["x-forwarded-for"] ?? "unknown").split(",")[0].trim();
+  const ip = String(req.headers?.["x-forwarded-for"] ?? "unknown")
+    .split(",")[0]
+    .trim();
   const now = Date.now();
   const recent = (hits.get(ip) ?? []).filter((t) => now - t < 3_600_000);
   if (recent.length >= PER_HOUR) return res.status(429).json({ error: "Too many requests. Try again in an hour." });
@@ -72,7 +74,9 @@ export default async function handler(req: any, res: any) {
     const drip = wallet.sendTransaction({ to: address, value: DRIP, gasLimit: 300_000n, nonce, ...fees });
     const [ask, lowest, span] = GOODS[count % GOODS.length];
     const open = wantsStall
-      ? game.openStall(ask, lowest, span, STALL_SECONDS, { gasLimit: 1_500_000n, nonce: nonce + 1, ...fees }).catch(() => null)
+      ? game
+          .openStall(ask, lowest, span, STALL_SECONDS, { gasLimit: 1_500_000n, nonce: nonce + 1, ...fees })
+          .catch(() => null)
       : Promise.resolve(null);
     const [tx, opened] = await Promise.all([drip, open]);
     recent.push(now);

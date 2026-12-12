@@ -1,5 +1,5 @@
 import { hexlify, type Wallet } from "ethers";
-import { CONTRACT, RPC_URL } from "./config";
+import { CONTRACT, NAIRA, RPC_URL } from "./config";
 import { sleep } from "./chain";
 
 /* Zama's relayer SDK, served from this site (public/relayer-sdk.js with its two WASM files). */
@@ -57,7 +57,14 @@ export async function sealOffer(amount: number, player: string): Promise<{ handl
   throw last;
 }
 
-type Session = { address: string; publicKey: string; privateKey: string; signature: string; start: number; days: number };
+type Session = {
+  address: string;
+  publicKey: string;
+  privateKey: string;
+  signature: string;
+  start: number;
+  days: number;
+};
 let session: Session | null = null;
 
 /** One signed permission, kept in memory, lets this player's key read this player's answers. */
@@ -67,7 +74,7 @@ async function sessionFor(w: Wallet): Promise<Session> {
   const kp = inst.generateKeypair();
   const start = Math.floor(Date.now() / 1000) - 60;
   const days = 7;
-  const eip712 = inst.createEIP712(kp.publicKey, [CONTRACT], start, days);
+  const eip712 = inst.createEIP712(kp.publicKey, [CONTRACT, NAIRA], start, days);
   const signature = await w.signTypedData(
     eip712.domain,
     { UserDecryptRequestVerification: eip712.types.UserDecryptRequestVerification },
@@ -77,19 +84,26 @@ async function sessionFor(w: Wallet): Promise<Session> {
   return session;
 }
 
-/** Decrypts values only this player is allowed to read (the trader's answers, the price paid). */
-export async function readPrivate(w: Wallet, handles: string[]): Promise<(bigint | boolean | string)[]> {
+/**
+ * Decrypts values only this player is allowed to read: the trader's answers and the price paid (held by the
+ * game contract) and the purse (a balance held by the token). `purseHandles` are the ones that belong to the token.
+ */
+export async function readPrivate(
+  w: Wallet,
+  handles: string[],
+  purseHandles: string[] = [],
+): Promise<(bigint | boolean | string)[]> {
   const inst = await fhe();
   const s = await sessionFor(w);
   let last: unknown;
   for (let i = 0; i < 6; i++) {
     try {
       const res = await inst.userDecrypt(
-        handles.map((handle) => ({ handle, contractAddress: CONTRACT })),
+        handles.map((handle) => ({ handle, contractAddress: purseHandles.includes(handle) ? NAIRA : CONTRACT })),
         s.privateKey,
         s.publicKey,
         s.signature.replace("0x", ""),
-        [CONTRACT],
+        [CONTRACT, NAIRA],
         w.address,
         s.start,
         s.days,
