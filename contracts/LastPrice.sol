@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
-import {FHE, ebool, euint32, eaddress, externalEuint32} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE, ebool, euint32, euint64, eaddress, externalEuint32} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
+import {MarketNaira} from "./MarketNaira.sol";
 
 /// @title Last Price: haggle with a trader whose lowest price nobody knows
 /// @notice Every stall has a trader with a hidden "last price" (the floor). The floor is an encrypted random
 /// number drawn onchain, so no person and no server ever sees it while the stall is open. Every player
 /// bargains with the same trader: an offer is sent encrypted, the contract compares it with the floor under
-/// FHE, and only the player who made the offer can read the answer (deal or no deal). When the stall closes,
-/// the floor and the best deal are decrypted publicly and the decryption is verified onchain.
+/// FHE, and only the player who made the offer can read the answer (deal or no deal). A deal is paid for in
+/// Market Naira, an ERC-7984 confidential token: the price leaves the buyer's purse as an encrypted amount, so
+/// nobody watching can tell who bought or for how much. When the stall closes, the floor and the best deal are
+/// decrypted publicly and the decryption is verified onchain.
 contract LastPrice is ZamaEthereumConfig {
     /// @notice Offers one player may make at one stall.
     uint8 public constant MAX_OFFERS = 3;
@@ -47,6 +50,9 @@ contract LastPrice is ZamaEthereumConfig {
         euint32 paid; // the price the player bought at, 0 if no deal
     }
 
+    /// @notice The confidential play money deals are paid in. Deployed by this contract, which is its only minter.
+    MarketNaira public immutable naira;
+
     /// @notice Pots nobody won (no deal at the stall). They are added to the next stall that opens.
     uint256 public carry;
     /// @notice Stall rent collected so far. No function pays it out: it is gone for whoever paid it.
@@ -76,6 +82,10 @@ contract LastPrice is ZamaEthereumConfig {
     error AlreadyRequested();
     error BadRange();
     error WrongFee();
+
+    constructor() {
+        naira = new MarketNaira();
+    }
 
     /// @notice Open a stall. Anyone can: the trader's price is drawn by the chain, so the opener learns nothing.
     /// @param ask the opening price shown to players
@@ -123,12 +133,21 @@ contract LastPrice is ZamaEthereumConfig {
             s.visitors++;
             v.done = FHE.asEbool(false);
             v.paid = FHE.asEuint32(0);
+            naira.givePurse(msg.sender); // the starting purse, once per buyer
         }
         v.offers++;
 
         euint32 amount = FHE.fromExternal(encryptedOffer, inputProof);
         // The trader takes any offer at or above the floor, unless this player already bought.
-        ebool deal = FHE.and(FHE.le(s.floor, amount), FHE.not(v.done));
+        ebool accepted = FHE.and(FHE.le(s.floor, amount), FHE.not(v.done));
+
+        // Pay her. The amount moved is the offer if she accepted it and zero if she did not, and it is
+        // encrypted either way, so the token transfer looks the same from outside in both cases. If the purse
+        // cannot cover an accepted offer the token moves nothing, and then there is no deal.
+        euint64 due = FHE.select(accepted, FHE.asEuint64(amount), FHE.asEuint64(0));
+        FHE.allowTransient(due, address(naira));
+        euint64 moved = naira.confidentialTransferFrom(msg.sender, address(this), due);
+        ebool deal = FHE.and(accepted, FHE.eq(moved, due));
 
         v.paid = FHE.select(deal, amount, v.paid);
         v.done = FHE.or(v.done, deal);

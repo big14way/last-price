@@ -1,7 +1,7 @@
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { ethers, fhevm } from "hardhat";
-import { LastPrice, LastPrice__factory } from "../types";
+import { LastPrice, LastPrice__factory, MarketNaira } from "../types";
 import { expect } from "chai";
 import { FhevmType } from "@fhevm/hardhat-plugin";
 
@@ -13,6 +13,8 @@ describe("LastPrice", function () {
   let deployer: HardhatEthersSigner, alice: HardhatEthersSigner, bob: HardhatEthersSigner, carol: HardhatEthersSigner;
   let game: LastPrice;
   let addr: string;
+  let naira: MarketNaira;
+  let nairaAddr: string;
 
   before(async function () {
     [deployer, alice, bob, carol] = await ethers.getSigners();
@@ -23,7 +25,15 @@ describe("LastPrice", function () {
     const factory = (await ethers.getContractFactory("LastPrice")) as LastPrice__factory;
     game = (await factory.deploy()) as LastPrice;
     addr = await game.getAddress();
+    nairaAddr = await game.naira();
+    naira = (await ethers.getContractAt("MarketNaira", nairaAddr)) as unknown as MarketNaira;
   });
+
+  /** A buyer reads their own purse of Market Naira. */
+  async function purse(player: HardhatEthersSigner, reader: HardhatEthersSigner = player): Promise<bigint> {
+    const handle = await naira.confidentialBalanceOf(player.address);
+    return fhevm.userDecryptEuint(FhevmType.euint64, handle, nairaAddr, reader);
+  }
 
   async function offer(player: HardhatEthersSigner, stallId: number, amount: number) {
     const enc = await fhevm.createEncryptedInput(addr, player.address).add32(amount).encrypt();
@@ -317,5 +327,57 @@ describe("LastPrice", function () {
     const before = await ethers.provider.getBalance(carol.address);
     await close(1);
     expect(await ethers.provider.getBalance(carol.address)).to.eq(before + SHARE * 3n);
+  });
+  it("gives every buyer one purse of 60,000 Market Naira that only they can read", async function () {
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    expect(await naira.hasPurse(alice.address)).to.eq(false);
+    await offer(alice, 0, 4_000); // no deal: the purse arrives with the first offer and nothing leaves it
+    expect(await naira.hasPurse(alice.address)).to.eq(true);
+    expect(await purse(alice)).to.eq(60_000n);
+    await expect(purse(alice, bob)).to.be.rejected; // Bob cannot read Alice's purse
+
+    // A second stall does not refill it.
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    await offer(alice, 1, 6_000);
+    expect(await purse(alice)).to.eq(54_000n);
+    await expect(naira.connect(alice).givePurse(alice.address)).to.be.revertedWithCustomError(naira, "OnlyMarket");
+  });
+
+  it("a deal moves exactly the accepted price out of the purse, and later offers move nothing", async function () {
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    await offer(alice, 0, 4_000);
+    expect(await purse(alice)).to.eq(60_000n);
+    await offer(alice, 0, 6_000);
+    expect(await answer(alice, 0)).to.eq(true);
+    expect(await purse(alice)).to.eq(54_000n);
+    await offer(alice, 0, 7_000); // she already bought: the trader takes nothing more
+    expect(await purse(alice)).to.eq(54_000n);
+    expect(await paid(alice, 0)).to.eq(6_000n);
+  });
+
+  it("an offer the purse cannot cover is no deal, even above her price", async function () {
+    await (await game.openStall(70_000, 61_000, 2, HOUR)).wait(); // her price is above any purse
+    await offer(alice, 0, 62_000);
+    expect(await answer(alice, 0)).to.eq(false);
+    expect(await paid(alice, 0)).to.eq(0n);
+    expect(await purse(alice)).to.eq(60_000n);
+    const { info } = await close(0);
+    expect(info.best).to.eq(0);
+  });
+
+  it("only the market can move a buyer's money without their approval", async function () {
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    await offer(alice, 0, 4_000);
+    expect(await naira.isOperator(alice.address, addr)).to.eq(true);
+    expect(await naira.isOperator(alice.address, bob.address)).to.eq(false);
+    const enc = await fhevm.createEncryptedInput(nairaAddr, bob.address).add64(1_000).encrypt();
+    await expect(
+      naira
+        .connect(bob)
+        [
+          "confidentialTransferFrom(address,address,bytes32,bytes)"
+        ](alice.address, bob.address, enc.handles[0], enc.inputProof),
+    ).to.be.revertedWithCustomError(naira, "ERC7984UnauthorizedSpender");
+    expect(await naira.decimals()).to.eq(0);
   });
 });

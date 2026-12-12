@@ -81,8 +81,17 @@ describe("LastPrice on Sepolia", function () {
     log(`the opener trying to decrypt the floor: ${floorLeaked ? "SUCCEEDED (bad)" : "refused"}`);
     expect(floorLeaked).to.eq(false);
 
+    // What the player's purse of Market Naira holds before the round: 60,000 if it has not been given yet.
+    const nairaAddr = ethers.getAddress(await game.naira());
+    const naira = await ethers.getContractAt("MarketNaira", nairaAddr);
+    const readPurse = async () =>
+      fhevm.userDecryptEuint(FhevmType.euint64, await naira.confidentialBalanceOf(player.address), nairaAddr, player);
+    const purseBefore = (await naira.hasPurse(player.address)) ? await timed("decrypt purse", readPurse) : 60_000n;
+    log(`purse before: ${purseBefore}`);
+
+    // The third offer is above the top of her range, so the round always ends in a deal.
     const answers: { amount: number; deal: boolean }[] = [];
-    for (const amount of [4_200, 5_600]) {
+    for (const amount of [4_200, 5_600, 7_100]) {
       const enc = await timed(`encrypt offer ${amount}`, () =>
         fhevm.createEncryptedInput(addr, player.address).add32(amount).encrypt(),
       );
@@ -115,6 +124,10 @@ describe("LastPrice on Sepolia", function () {
     const calledBack = await timed("decrypt called back", () => fhevm.userDecryptEbool(v.calledBack, addr, player));
     const paid = await timed("decrypt paid", () => fhevm.userDecryptEuint(FhevmType.euint32, v.paid, addr, player));
     log(`called back: ${calledBack}, paid: ${paid}`);
+    // The price left the purse as an encrypted ERC-7984 transfer, and only the player can read what is left.
+    const purseAfter = await timed("decrypt purse", readPurse);
+    log(`purse after: ${purseAfter}`);
+    expect(purseAfter).to.eq(purseBefore - paid);
 
     // The only visitor leaves, so the stall shuts and the reveal starts in the same transaction.
     expect(Math.floor(Date.now() / 1000)).to.be.lt(closesAt);
