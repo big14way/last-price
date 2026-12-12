@@ -10,6 +10,7 @@ Built for the Zama Developer Program, Mainnet Season 5 (Confidential Gaming). It
 
 - **Play it:** https://lastpricehq.vercel.app (no wallet needed, a round takes two to four minutes)
 - **Watch the pitch (2 min 27 s):** https://youtu.be/uckCdGsBlhI (a real round on the live site, waiting steps sped up)
+- **Post on X:** https://x.com/Big14teru/status/2131816805526356353 (a 30-second cut of the same round)
 - Game contract:
   [`0x8231f1BE36EF728e5E9e4593e482F69E050f4404`](https://sepolia.etherscan.io/address/0x8231f1BE36EF728e5E9e4593e482F69E050f4404)
   on Sepolia, source verified on
