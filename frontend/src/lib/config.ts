@@ -1,7 +1,7 @@
-export const CONTRACT = "0x95443F01Be903b9CCF5f03a125221C0C5ABfE17a";
-export const DEPLOY_BLOCK = 12323091;
+export const CONTRACT = "0x8231f1BE36EF728e5E9e4593e482F69E050f4404";
+export const DEPLOY_BLOCK = 12323159;
 /** Market Naira, the ERC-7984 confidential token deals are paid in. Deployed by the game contract (its `naira()`). */
-export const NAIRA = "0xDed09312b8c079f3f1560134aed2EfE5b6A5509b";
+export const NAIRA = "0x3E60E0eB4E206dA58f60e340572b652cC581d1c8";
 /** What every buyer's purse starts with. Same as PURSE in the token. */
 export const PURSE = 60_000;
 export const CHAIN_ID = 11155111;

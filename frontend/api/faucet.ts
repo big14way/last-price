@@ -12,7 +12,7 @@ const PER_HOUR = 5;
 // For a new player the faucet also opens a fresh stall in the same breath, so the two transactions confirm
 // side by side instead of one after the other. Anyone may open a stall: the opener learns nothing about the price.
 // These mirror src/lib/config.ts.
-const GAME = "0x95443F01Be903b9CCF5f03a125221C0C5ABfE17a";
+const GAME = "0x8231f1BE36EF728e5E9e4593e482F69E050f4404";
 const GAME_ABI = [
   "function stallCount() view returns (uint256)",
   "function openStall(uint32 ask, uint32 lowest, uint32 span, uint64 duration) returns (uint256)",

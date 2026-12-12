@@ -1,16 +1,16 @@
 {
-  "name": "fhevm-hardhat-template",
-  "description": "Hardhat-based template for developing FHEVM Solidity smart contracts",
+  "name": "last-price",
+  "description": "Last Price: haggle with a market trader whose lowest price is an encrypted onchain random number (Zama FHEVM, Sepolia)",
   "version": "0.4.1",
   "engines": {
     "node": ">=20",
     "npm": ">=7.0.0"
   },
   "license": "BSD-3-Clause-Clear",
-  "homepage": "https://github.com/zama-ai/fhevm-hardhat-template/README.md",
+  "homepage": "https://lastpricehq.vercel.app",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zama-ai/fhevm-hardhat-template.git"
+    "url": "git+https://github.com/big14way/last-price.git"
   },
   "keywords": [
     "fhevm",

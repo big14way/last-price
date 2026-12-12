@@ -13,7 +13,14 @@ dist
 node_modules
 types
 
+# the site: build output and the SDK files copied in from node_modules
+frontend/dist
+frontend/.vercel
+frontend/public/relayer-sdk.js
+frontend/public/workerHelpers.js
+
 # files
+IDEA.md
 *.env
 *.log
 .DS_Store

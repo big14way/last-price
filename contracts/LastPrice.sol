@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.27;
 
 import {FHE, ebool, euint32, euint64, eaddress, externalEuint32} from "@fhevm/solidity/lib/FHE.sol";
@@ -6,6 +6,7 @@ import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 import {MarketNaira} from "./MarketNaira.sol";
 
 /// @title Last Price: haggle with a trader whose lowest price nobody knows
+/// @author Godswill Idolor
 /// @notice Every stall has a trader with a hidden "last price" (the floor). The floor is an encrypted random
 /// number drawn onchain, so no person and no server ever sees it while the stall is open. Every player
 /// bargains with the same trader: an offer is sent encrypted, the contract compares it with the floor under
@@ -61,13 +62,43 @@ contract LastPrice is ZamaEthereumConfig {
     Stall[] private _stalls;
     mapping(uint256 stallId => mapping(address player => Visit)) private _visits;
 
+    /// @notice A stall opened and its floor was drawn. The floor itself is not in the event: it is encrypted.
+    /// @param stallId the new stall
+    /// @param ask the opening price shown to players
+    /// @param lowest the least the floor can be
+    /// @param span the width of the floor's range
+    /// @param closesAt when the stall stops taking offers
     event StallOpened(uint256 indexed stallId, uint32 ask, uint32 lowest, uint32 span, uint64 closesAt);
+    /// @notice A player made a sealed offer. Neither the amount nor the answer is in the event.
+    /// @param stallId the stall
+    /// @param player who offered
+    /// @param offerNumber the player's first, second or third offer at this stall
     event OfferMade(uint256 indexed stallId, address indexed player, uint8 offerNumber);
+    /// @notice A player used their one walk-away.
+    /// @param stallId the stall
+    /// @param player who walked away
     event WalkedAway(uint256 indexed stallId, address indexed player);
+    /// @notice A player finished at a stall.
+    /// @param stallId the stall
+    /// @param player who left
     event Left(uint256 indexed stallId, address indexed player);
+    /// @notice The stall shut and its floor, best deal and best buyer were marked for public decryption.
+    /// @param stallId the stall
     event RevealRequested(uint256 indexed stallId);
+    /// @notice The stall closed with values Zama's KMS signed.
+    /// @param stallId the stall
+    /// @param floor the trader's last price
+    /// @param best the lowest accepted offer, 0 if nobody got a deal
+    /// @param bestBuyer who made it, the zero address if nobody did
     event StallClosed(uint256 indexed stallId, uint32 floor, uint32 best, address bestBuyer);
+    /// @notice The pot was paid to the best buyer.
+    /// @param stallId the stall
+    /// @param winner the best buyer
+    /// @param amount wei paid
     event PotPaid(uint256 indexed stallId, address indexed winner, uint256 amount);
+    /// @notice Nobody got a deal, so the pot was kept for the next stall that opens.
+    /// @param stallId the stall
+    /// @param amount wei carried over
     event PotCarried(uint256 indexed stallId, uint256 amount);
 
     error BadStall();
@@ -92,6 +123,7 @@ contract LastPrice is ZamaEthereumConfig {
     /// @param lowest the least the floor can be
     /// @param span the width of the floor's range, a power of two; the floor is in [lowest, lowest + span)
     /// @param duration seconds the stall stays open
+    /// @return stallId the number of the new stall
     function openStall(uint32 ask, uint32 lowest, uint32 span, uint64 duration) external returns (uint256 stallId) {
         if (span < 2 || (span & (span - 1)) != 0) revert BadRange();
         if (uint256(lowest) + span > ask || duration == 0) revert BadRange();
@@ -120,6 +152,9 @@ contract LastPrice is ZamaEthereumConfig {
     /// The first offer at a stall carries ENTRY_FEE, later offers carry nothing. Half of the fee goes into the
     /// pot the best buyer wins. The other half is stall rent that never comes back, so probing the price with
     /// many throwaway keys costs half a fee per key even for someone who ends up winning the pot.
+    /// @param stallId the stall to bargain at
+    /// @param encryptedOffer the offer, encrypted by the player for this contract
+    /// @param inputProof the proof that comes with the encrypted offer
     function offer(uint256 stallId, externalEuint32 encryptedOffer, bytes calldata inputProof) external payable {
         Stall storage s = _open(stallId);
         Visit storage v = _visits[stallId][msg.sender];
@@ -173,6 +208,7 @@ contract LastPrice is ZamaEthereumConfig {
 
     /// @notice Walk away, once. The trader calls you back only if your last offer was close to the floor
     /// (within an eighth of the range). Only the caller can decrypt whether they were called back.
+    /// @param stallId the stall to walk away from
     function walkAway(uint256 stallId) external {
         Stall storage s = _open(stallId);
         Visit storage v = _visits[stallId][msg.sender];
@@ -192,6 +228,7 @@ contract LastPrice is ZamaEthereumConfig {
 
     /// @notice Say you are finished at this stall. When every visitor has left, the stall shuts early and the
     /// reveal starts in the same transaction, so nobody waits for closing time at an empty stall.
+    /// @param stallId the stall to leave
     function leave(uint256 stallId) external {
         Stall storage s = _open(stallId);
         Visit storage v = _visits[stallId][msg.sender];
@@ -205,6 +242,7 @@ contract LastPrice is ZamaEthereumConfig {
     }
 
     /// @notice After closing time, anyone can ask for the floor and the best deal to be decrypted publicly.
+    /// @param stallId the stall to reveal
     function requestReveal(uint256 stallId) external {
         if (stallId >= _stalls.length) revert BadStall();
         Stall storage s = _stalls[stallId];
@@ -213,6 +251,7 @@ contract LastPrice is ZamaEthereumConfig {
         _reveal(stallId, s);
     }
 
+    /// @dev Shuts the stall and marks its three encrypted values as publicly decryptable.
     function _reveal(uint256 stallId, Stall storage s) private {
         s.revealRequested = true;
 
@@ -224,6 +263,9 @@ contract LastPrice is ZamaEthereumConfig {
     }
 
     /// @notice Close the stall with the decrypted values. Reverts unless Zama's KMS signed exactly these values.
+    /// @param stallId the stall to close
+    /// @param abiEncodedCleartexts the floor, the best deal and the best buyer, ABI-encoded in that order
+    /// @param decryptionProof the KMS signatures over those values
     function closeStall(uint256 stallId, bytes calldata abiEncodedCleartexts, bytes calldata decryptionProof) external {
         if (stallId >= _stalls.length) revert BadStall();
         Stall storage s = _stalls[stallId];
@@ -264,11 +306,25 @@ contract LastPrice is ZamaEthereumConfig {
 
     // ---- views ----
 
+    /// @notice How many stalls have been opened so far.
+    /// @return the number of stalls; stall numbers run from 0 to this minus one
     function stallCount() external view returns (uint256) {
         return _stalls.length;
     }
 
     /// @notice Public facts about a stall. floor, best and bestBuyer are zero until the stall is closed.
+    /// @param stallId the stall
+    /// @return ask the opening price
+    /// @return lowest the least the floor can be
+    /// @return span the width of the floor's range
+    /// @return closesAt when the stall stops taking offers
+    /// @return visitors players who made at least one offer
+    /// @return gone visitors who have left
+    /// @return revealRequested whether the stall has shut and the reveal has started
+    /// @return closed whether the verified result is in
+    /// @return floor the trader's last price, once closed
+    /// @return best the lowest accepted offer, once closed
+    /// @return bestBuyer who made it, once closed
     function stallInfo(
         uint256 stallId
     )
@@ -306,12 +362,18 @@ contract LastPrice is ZamaEthereumConfig {
     }
 
     /// @notice What is at stake at a stall: the pot share of its entry fees, plus any pot carried over.
+    /// @param stallId the stall
+    /// @return the pot in wei
     function potOf(uint256 stallId) external view returns (uint256) {
         if (stallId >= _stalls.length) revert BadStall();
         return _stalls[stallId].pot;
     }
 
     /// @notice The three encrypted handles of a stall, in the order closeStall checks them.
+    /// @param stallId the stall
+    /// @return floor the encrypted last price
+    /// @return best the encrypted best deal
+    /// @return bestBuyer the encrypted best buyer
     function stallHandles(uint256 stallId) external view returns (euint32 floor, euint32 best, eaddress bestBuyer) {
         if (stallId >= _stalls.length) revert BadStall();
         Stall storage s = _stalls[stallId];
@@ -319,6 +381,14 @@ contract LastPrice is ZamaEthereumConfig {
     }
 
     /// @notice A player's visit. The encrypted answers can be decrypted only by that player.
+    /// @param stallId the stall
+    /// @param player the visitor
+    /// @return offers how many offers the player has made here
+    /// @return walked whether the walk-away is used
+    /// @return left whether the player has finished here
+    /// @return lastAnswer encrypted: was the last offer a deal
+    /// @return calledBack encrypted: did she call the player back
+    /// @return paid encrypted: the price the player bought at, 0 if no deal
     function visitOf(
         uint256 stallId,
         address player
@@ -327,6 +397,7 @@ contract LastPrice is ZamaEthereumConfig {
         return (v.offers, v.walked, v.left, v.lastAnswer, v.calledBack, v.paid);
     }
 
+    /// @dev The stall, if it exists and is still taking offers. Reverts otherwise.
     function _open(uint256 stallId) private view returns (Stall storage s) {
         if (stallId >= _stalls.length) revert BadStall();
         s = _stalls[stallId];
