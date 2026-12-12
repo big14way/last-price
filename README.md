@@ -21,6 +21,8 @@ Built for the Zama Developer Program, Mainnet Season 5 (Confidential Gaming). It
 - Measured in the browser on Sepolia: a sealed offer is answered in **17 to 25 seconds** (encrypt 5 s, transaction 3 to
   14 s, private answer 7 to 9 s), and the closing reveal takes about 5 s.
 
+## What is different
+
 In most hidden-information games each player encrypts a secret of their own (a hand, a ship, a bid). Here the secret
 belongs to nobody: the contract draws it already encrypted, so there is no dealer, server or first player who knows it,
 and every buyer plays against the same number without seeing anyone else's bargaining. It is also not a guess-the-number
