@@ -115,12 +115,13 @@ describe("LastPrice on Sepolia", function () {
     const paid = await timed("decrypt paid", () => fhevm.userDecryptEuint(FhevmType.euint32, v.paid, addr, player));
     log(`called back: ${calledBack}, paid: ${paid}`);
 
-    const wait = closesAt - Math.floor(Date.now() / 1000) + 15;
-    if (wait > 0) {
-      log(`waiting ${wait} s for closing time`);
-      await sleep(wait * 1000);
-    }
-    await timed("requestReveal tx", async () => (await game.requestReveal(stallId)).wait(), 4);
+    // The only visitor leaves, so the stall shuts and the reveal starts in the same transaction.
+    expect(Math.floor(Date.now() / 1000)).to.be.lt(closesAt);
+    await timed("leave tx", async () => (await game.connect(player).leave(stallId)).wait(), 1);
+    await read(
+      () => game.stallInfo(stallId),
+      (x) => x.revealRequested,
+    );
     const h = await read(() => game.stallHandles(stallId));
     const res = await timed("public decryption", () => fhevm.publicDecrypt([h.floor, h.best, h.bestBuyer]), 10);
     const closeRc = await timed(

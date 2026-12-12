@@ -20,6 +20,7 @@ contract LastPrice is ZamaEthereumConfig {
         uint32 span; // the floor is lowest + a random number below span (a power of two), public
         uint64 closesAt;
         uint32 visitors;
+        uint32 gone; // visitors who said they are finished
         bool revealRequested;
         bool closed;
         euint32 floor; // the trader's last price
@@ -33,6 +34,7 @@ contract LastPrice is ZamaEthereumConfig {
     struct Visit {
         uint8 offers;
         bool walked;
+        bool left; // the player has finished at this stall
         ebool done; // the player already has a deal
         ebool lastAnswer; // answer to the last offer
         ebool calledBack; // answer to walking away
@@ -46,6 +48,7 @@ contract LastPrice is ZamaEthereumConfig {
     event StallOpened(uint256 indexed stallId, uint32 ask, uint32 lowest, uint32 span, uint64 closesAt);
     event OfferMade(uint256 indexed stallId, address indexed player, uint8 offerNumber);
     event WalkedAway(uint256 indexed stallId, address indexed player);
+    event Left(uint256 indexed stallId, address indexed player);
     event RevealRequested(uint256 indexed stallId);
     event StallClosed(uint256 indexed stallId, uint32 floor, uint32 best, address bestBuyer);
 
@@ -55,6 +58,8 @@ contract LastPrice is ZamaEthereumConfig {
     error NoOffersLeft();
     error NothingToWalkFrom();
     error AlreadyWalked();
+    error AlreadyLeft();
+    error NeverVisited();
     error RevealNotRequested();
     error AlreadyRequested();
     error BadRange();
@@ -90,6 +95,7 @@ contract LastPrice is ZamaEthereumConfig {
     function offer(uint256 stallId, externalEuint32 encryptedOffer, bytes calldata inputProof) external {
         Stall storage s = _open(stallId);
         Visit storage v = _visits[stallId][msg.sender];
+        if (v.left) revert AlreadyLeft();
         if (v.offers >= MAX_OFFERS) revert NoOffersLeft();
 
         if (v.offers == 0) {
@@ -130,6 +136,7 @@ contract LastPrice is ZamaEthereumConfig {
     function walkAway(uint256 stallId) external {
         Stall storage s = _open(stallId);
         Visit storage v = _visits[stallId][msg.sender];
+        if (v.left) revert AlreadyLeft();
         if (v.offers == 0) revert NothingToWalkFrom();
         if (v.walked) revert AlreadyWalked();
         v.walked = true;
@@ -143,12 +150,30 @@ contract LastPrice is ZamaEthereumConfig {
         emit WalkedAway(stallId, msg.sender);
     }
 
+    /// @notice Say you are finished at this stall. When every visitor has left, the stall shuts early and the
+    /// reveal starts in the same transaction, so nobody waits for closing time at an empty stall.
+    function leave(uint256 stallId) external {
+        Stall storage s = _open(stallId);
+        Visit storage v = _visits[stallId][msg.sender];
+        if (v.offers == 0) revert NeverVisited();
+        if (v.left) revert AlreadyLeft();
+        v.left = true;
+        s.gone++;
+        emit Left(stallId, msg.sender);
+
+        if (s.gone == s.visitors) _reveal(stallId, s);
+    }
+
     /// @notice After closing time, anyone can ask for the floor and the best deal to be decrypted publicly.
     function requestReveal(uint256 stallId) external {
         if (stallId >= _stalls.length) revert BadStall();
         Stall storage s = _stalls[stallId];
         if (block.timestamp < s.closesAt) revert StallStillOpen();
         if (s.revealRequested) revert AlreadyRequested();
+        _reveal(stallId, s);
+    }
+
+    function _reveal(uint256 stallId, Stall storage s) private {
         s.revealRequested = true;
 
         FHE.makePubliclyDecryptable(s.floor);
@@ -201,6 +226,7 @@ contract LastPrice is ZamaEthereumConfig {
             uint32 span,
             uint64 closesAt,
             uint32 visitors,
+            uint32 gone,
             bool revealRequested,
             bool closed,
             uint32 floor,
@@ -216,6 +242,7 @@ contract LastPrice is ZamaEthereumConfig {
             s.span,
             s.closesAt,
             s.visitors,
+            s.gone,
             s.revealRequested,
             s.closed,
             s.floorClear,
@@ -235,14 +262,14 @@ contract LastPrice is ZamaEthereumConfig {
     function visitOf(
         uint256 stallId,
         address player
-    ) external view returns (uint8 offers, bool walked, ebool lastAnswer, ebool calledBack, euint32 paid) {
+    ) external view returns (uint8 offers, bool walked, bool left, ebool lastAnswer, ebool calledBack, euint32 paid) {
         Visit storage v = _visits[stallId][player];
-        return (v.offers, v.walked, v.lastAnswer, v.calledBack, v.paid);
+        return (v.offers, v.walked, v.left, v.lastAnswer, v.calledBack, v.paid);
     }
 
     function _open(uint256 stallId) private view returns (Stall storage s) {
         if (stallId >= _stalls.length) revert BadStall();
         s = _stalls[stallId];
-        if (block.timestamp >= s.closesAt) revert StallShut();
+        if (block.timestamp >= s.closesAt || s.revealRequested) revert StallShut();
     }
 }

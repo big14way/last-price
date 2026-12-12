@@ -216,4 +216,44 @@ describe("LastPrice", function () {
     await (await game.requestReveal(0)).wait();
     await expect(game.requestReveal(0)).to.be.revertedWithCustomError(game, "AlreadyRequested");
   });
+
+  it("shuts early once every visitor has left, and not before", async function () {
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    await expect(game.connect(alice).leave(0)).to.be.revertedWithCustomError(game, "NeverVisited");
+    await offer(alice, 0, 5_300);
+    await offer(bob, 0, 5_200);
+
+    await (await game.connect(alice).leave(0)).wait();
+    let info = await game.stallInfo(0);
+    expect(info.gone).to.eq(1);
+    expect(info.revealRequested).to.eq(false); // bob is still bargaining
+
+    // Someone who left cannot come back for more answers.
+    const enc = await fhevm.createEncryptedInput(addr, alice.address).add32(5_100).encrypt();
+    await expect(game.connect(alice).offer(0, enc.handles[0], enc.inputProof)).to.be.revertedWithCustomError(
+      game,
+      "AlreadyLeft",
+    );
+    await expect(game.connect(alice).walkAway(0)).to.be.revertedWithCustomError(game, "AlreadyLeft");
+    await expect(game.connect(alice).leave(0)).to.be.revertedWithCustomError(game, "AlreadyLeft");
+
+    await expect(game.connect(bob).leave(0)).to.emit(game, "RevealRequested").withArgs(0);
+    info = await game.stallInfo(0);
+    expect(info.revealRequested).to.eq(true);
+
+    // The stall is shut for newcomers long before closing time.
+    const late = await fhevm.createEncryptedInput(addr, carol.address).add32(5_050).encrypt();
+    await expect(game.connect(carol).offer(0, late.handles[0], late.inputProof)).to.be.revertedWithCustomError(
+      game,
+      "StallShut",
+    );
+
+    const h = await game.stallHandles(0);
+    const res = await fhevm.publicDecrypt([h.floor, h.best, h.bestBuyer]);
+    await (await game.closeStall(0, res.abiEncodedClearValues, res.decryptionProof)).wait();
+    info = await game.stallInfo(0);
+    expect(info.closed).to.eq(true);
+    expect(info.best).to.eq(5_200);
+    expect(info.bestBuyer).to.eq(bob.address);
+  });
 });
