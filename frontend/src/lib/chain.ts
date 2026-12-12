@@ -1,0 +1,135 @@
+import { Contract, JsonRpcProvider, Wallet, formatEther, type ContractTransactionReceipt } from "ethers";
+import { ABI, CHAIN_ID, CONTRACT, RPC_URL } from "./config";
+
+const KEY_SLOT = "lastprice:key";
+
+export const provider = new JsonRpcProvider(RPC_URL, CHAIN_ID, { staticNetwork: true });
+provider.pollingInterval = 2000;
+
+/**
+ * The player's key is made in this browser and never leaves it. It only ever holds a little
+ * test ETH for gas, so there is no wallet to install and nothing to approve.
+ */
+export function playerWallet(): Wallet {
+  let key = localStorage.getItem(KEY_SLOT);
+  if (!key) {
+    key = Wallet.createRandom().privateKey;
+    localStorage.setItem(KEY_SLOT, key);
+  }
+  return new Wallet(key, provider);
+}
+
+export const hasPlayerKey = () => !!localStorage.getItem(KEY_SLOT);
+
+export const reader = new Contract(CONTRACT, ABI, provider);
+export const writer = (w: Wallet) => new Contract(CONTRACT, ABI, w);
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Public RPC nodes drop calls and lag a block behind now and then, so every read is retried. */
+export async function retry<T>(fn: () => Promise<T>, tries = 5, wait = 1500): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      if (isRevert(e)) throw e;
+      await sleep(wait * (i + 1));
+    }
+  }
+  throw last;
+}
+
+/** Reads until the value satisfies `ok`, for a node that has not caught up with our own transaction. */
+export async function readUntil<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 20, wait = 1500): Promise<T> {
+  let v = await retry(fn);
+  for (let i = 0; i < tries && !ok(v); i++) {
+    await sleep(wait);
+    v = await retry(fn);
+  }
+  return v;
+}
+
+export function isRevert(e: unknown): boolean {
+  const code = (e as { code?: string })?.code;
+  return code === "CALL_EXCEPTION" || code === "INSUFFICIENT_FUNDS";
+}
+
+export function revertName(e: unknown): string | null {
+  const any = e as { revert?: { name?: string }; code?: string; data?: string };
+  if (any?.revert?.name) return any.revert.name;
+  if (any?.code === "CALL_EXCEPTION" && typeof any.data === "string") {
+    try {
+      return reader.interface.parseError(any.data)?.name ?? null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Sepolia's base fee is a few hundred wei, so a fixed tip of 0.01 gwei gets a transaction into the next block. */
+const TIP = 10_000_000n;
+
+/** Sends a transaction with some gas headroom (FHE work varies a little from call to call) and waits for it. */
+export async function send(
+  w: Wallet,
+  method: string,
+  args: unknown[],
+  onHash?: (hash: string) => void,
+): Promise<ContractTransactionReceipt> {
+  const c = writer(w);
+  const fn = c.getFunction(method);
+  const gas = await retry(() => fn.estimateGas(...args), 4);
+  const block = await retry(() => provider.getBlock("latest"));
+  const overrides = {
+    gasLimit: (gas * 13n) / 10n,
+    maxPriorityFeePerGas: TIP,
+    maxFeePerGas: (block?.baseFeePerGas ?? 0n) * 2n + TIP,
+  };
+  let tx;
+  try {
+    tx = await fn(...args, overrides);
+  } catch (e) {
+    if (isRevert(e)) throw e;
+    await sleep(2500); // one more try for a dropped connection or a stale nonce
+    tx = await fn(...args, overrides);
+  }
+  onHash?.(tx.hash);
+  let rc: ContractTransactionReceipt | null = null;
+  for (let i = 0; i < 6 && !rc; i++) {
+    try {
+      rc = await tx.wait(1, 120_000);
+    } catch (e) {
+      if (isRevert(e)) throw e;
+      await sleep(2000);
+    }
+  }
+  if (!rc) throw new Error("The transaction was sent but the network did not confirm it in time.");
+  return rc;
+}
+
+export async function balanceOf(address: string): Promise<bigint> {
+  return retry(() => provider.getBalance(address));
+}
+
+export const eth = (wei: bigint) => Number(formatEther(wei)).toFixed(4);
+
+/** Gas money a new player needs before the first move. The faucet tops up to more than this. */
+export const MIN_BALANCE = 150_000_000_000_000n; // 0.00015 ETH
+
+export async function askFaucet(address: string): Promise<{ ok: boolean; reason?: string }> {
+  try {
+    const r = await fetch("/api/faucet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, reason: j.error ?? `faucet answered ${r.status}` };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}

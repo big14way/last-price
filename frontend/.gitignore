@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.*
+.vercel
+
+# copied from @zama-fhe/relayer-sdk by scripts/copy-sdk.mjs
+public/relayer-sdk.js
+public/tfhe_bg.wasm
+public/kms_lib_bg.wasm
+public/workerHelpers.js
