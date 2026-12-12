@@ -1,34 +1,42 @@
 # Last Price
 
-Last Price is a haggling game on Zama's FHEVM: every player bargains with the same market trader, and her lowest price
-is an encrypted onchain random number that nobody can read until her stall closes.
+Last Price is a haggling game on Zama's FHEVM: every player bargains with the same market trader, her lowest price is an
+encrypted onchain random number that nobody can read until her stall closes, and a deal is paid from a private purse of
+an ERC-7984 confidential token.
 
 Built for the Zama Developer Program, Mainnet Season 5 (Confidential Gaming). It runs on Ethereum Sepolia.
 
 > This project is not audited, endorsed or operated by Zama. Use at your own risk.
 
-- **Play it:** https://lastpricehq.vercel.app (no wallet needed, a round takes about two minutes)
-- Contract:
-  [`0x3A15C445b5973655C237E43654f71f728c924b8a`](https://sepolia.etherscan.io/address/0x3A15C445b5973655C237E43654f71f728c924b8a)
+- **Play it:** https://lastpricehq.vercel.app (no wallet needed, a round takes two to four minutes)
+- Game contract:
+  [`0x8231f1BE36EF728e5E9e4593e482F69E050f4404`](https://sepolia.etherscan.io/address/0x8231f1BE36EF728e5E9e4593e482F69E050f4404)
   on Sepolia, source verified on
-  [Sourcify](https://repo.sourcify.dev/11155111/0x3A15C445b5973655C237E43654f71f728c924b8a)
-- Code: [`contracts/LastPrice.sol`](contracts/LastPrice.sol), tests in [`test/`](test), the site in
-  [`frontend/`](frontend)
-- Measured in the browser on Sepolia: a sealed offer is answered in **15 to 22 seconds** (encrypt 4 s, transaction 5 to
-  14 s, private answer 4 to 7 s), and the closing reveal takes 4 s.
+  [Sourcify](https://repo.sourcify.dev/11155111/0x8231f1BE36EF728e5E9e4593e482F69E050f4404)
+- Market Naira, the ERC-7984 token deals are paid in:
+  [`0x3E60E0eB4E206dA58f60e340572b652cC581d1c8`](https://sepolia.etherscan.io/address/0x3E60E0eB4E206dA58f60e340572b652cC581d1c8),
+  verified on [Sourcify](https://repo.sourcify.dev/11155111/0x3E60E0eB4E206dA58f60e340572b652cC581d1c8)
+- Code: [`contracts/LastPrice.sol`](contracts/LastPrice.sol), [`contracts/MarketNaira.sol`](contracts/MarketNaira.sol),
+  tests in [`test/`](test), the site in [`frontend/`](frontend)
+- Measured in the browser on Sepolia: a sealed offer is answered in **17 to 25 seconds** (encrypt 5 s, transaction 3 to
+  14 s, private answer 7 to 9 s), and the closing reveal takes about 5 s.
 
 In most hidden-information games each player encrypts a secret of their own (a hand, a ship, a bid). Here the secret
 belongs to nobody: the contract draws it already encrypted, so there is no dealer, server or first player who knows it,
-and every buyer plays against the same number without seeing anyone else's bargaining.
+and every buyer plays against the same number without seeing anyone else's bargaining. It is also not a guess-the-number
+game: she accepts any offer at or above her price and the first one she accepts is what you pay, so going too high costs
+you money, and the payment itself is an encrypted token transfer.
 
-## Try it (no wallet, no keys, about two minutes)
+## Try it (no wallet, no keys)
 
 1. Open https://lastpricehq.vercel.app and press **Start bargaining**. Four steps tick off (game key, gas money from the
    faucet, Zama's encryption, her stall) and you are at Mama Tega's stall with a line that reads "her last price is
-   between X and Y". This takes 15 to 40 seconds.
+   between X and Y". The header shows your purse: ₦60,000, "only you can read this". On a fast connection this takes
+   about half a minute; most of it is the browser downloading Zama's public encryption parameters (4.6 MB), and on a
+   slow line we have seen it take two minutes.
 2. Type an amount inside that range and press **Offer ₦… (sealed)**. Four timed steps run (seal, send, she compares,
-   your private answer), each transaction with a link to Etherscan. After 15 to 22 seconds she answers **deal** or **no
-   deal**, and the range line narrows.
+   your private answer), each transaction with a link to Etherscan. After 15 to 30 seconds she answers **deal** or **no
+   deal**, and the range line narrows. On a deal the purse in the header drops by exactly what you paid.
 3. Press **Walk away** once if you like. She either calls you back (you were close) or lets you go (you were not). Offer
    again; you have three offers in all.
 4. Press **I'm done, open her price** (or **Open her last price** after a deal). In about a minute you see her real last
@@ -44,7 +52,7 @@ npm install
 npx hardhat test
 ```
 
-You should see `17 passing` and `1 pending` (the Sepolia round, which is skipped off that network), among them "nobody
+You should see `21 passing` and `1 pending` (the Sepolia round, which is skipped off that network), among them "nobody
 can decrypt the floor while the stall is open, not even the opener" and "refuses a closing price the KMS did not sign".
 
 ## How a round goes
@@ -54,7 +62,10 @@ can decrypt the floor while the stall is open, not even the opener" and "refuses
 2. You make up to **three sealed offers**. Each offer is encrypted in your browser. The contract compares it with her
    price under FHE and stores an encrypted answer that only you can decrypt: **deal** or **no deal**.
 3. A deal is final: the first offer she accepts is the price you pay. So you want to go as low as you dare, and you only
-   get three tries.
+   get three tries. You pay from your **purse**: every buyer is given ₦60,000 of Market Naira once, an ERC-7984
+   confidential token. The contract moves the accepted price out of your purse as an encrypted amount (and an encrypted
+   zero when she says no), so the transfer looks the same either way and only you can read what you have left. The purse
+   is not refilled, so what you overpay at one stall is gone at the next.
 4. Once per stall you can **walk away**. She calls you back only if your last offer was within an eighth of the range of
    her price. That answer is encrypted for you alone as well.
 5. When every buyer has left (or at closing time) the stall shuts. Her last price, the best deal and who made it are
@@ -78,6 +89,8 @@ price.
 | Her answer to you (deal / no deal) | you                                                     | stays private                      |
 | Whether she called you back        | you                                                     | stays private                      |
 | The price you paid                 | you                                                     | public only if it is the best deal |
+| Your purse (Market Naira balance)  | you                                                     | stays private                      |
+| What an offer moved from the purse | you (the amount is encrypted, deal or no deal)          | stays private                      |
 | Best deal and best buyer           | nobody                                                  | public, verified                   |
 
 ## Fairness
@@ -96,70 +109,82 @@ price.
 
 ## What Zama does here
 
-| Step                    | FHEVM call                                             | Without it                                                 |
-| ----------------------- | ------------------------------------------------------ | ---------------------------------------------------------- |
-| Draw her price          | `FHE.randEuint32(span)` in `openStall`                 | someone would have to pick the price, and would know it    |
-| Take an offer           | `FHE.fromExternal` on a ciphertext made in the browser | offers would be readable in the mempool and copied         |
-| Answer it               | `FHE.le`, `FHE.select`, `FHE.allow` to the buyer only  | every buyer would see every answer and bisect for free     |
-| Keep the best deal      | `FHE.lt`, `FHE.select` over encrypted price and buyer  | the leader's price would leak while the stall is open      |
-| Open the price          | `FHE.makePubliclyDecryptable`, relayer `publicDecrypt` | the contract would have to trust whoever reports the price |
-| Accept the opened price | `FHE.checkSignatures` in `closeStall`                  | a forged closing price could redirect the pot              |
+| Step                    | FHEVM call                                                          | Without it                                                 |
+| ----------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Draw her price          | `FHE.randEuint32(span)` in `openStall`                              | someone would have to pick the price, and would know it    |
+| Take an offer           | `FHE.fromExternal` on a ciphertext made in the browser              | offers would be readable in the mempool and copied         |
+| Answer it               | `FHE.le`, `FHE.select`, `FHE.allow` to the buyer only               | every buyer would see every answer and bisect for free     |
+| Pay her                 | ERC-7984 `confidentialTransferFrom` of `FHE.select(deal, offer, 0)` | payments would show who bought and at what price           |
+| Keep the best deal      | `FHE.lt`, `FHE.select` over encrypted price and buyer               | the leader's price would leak while the stall is open      |
+| Open the price          | `FHE.makePubliclyDecryptable`, relayer `publicDecrypt`              | the contract would have to trust whoever reports the price |
+| Accept the opened price | `FHE.checkSignatures` in `closeStall`                               | a forged closing price could redirect the pot              |
 
 ## What ran where
 
-| Claim                                                        | Where it ran                   | Proof                                                                                                                                                      |
-| ------------------------------------------------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The game contract is deployed and its source matches         | Sepolia                        | [Sourcify, exact match](https://repo.sourcify.dev/11155111/0x3A15C445b5973655C237E43654f71f728c924b8a)                                                     |
-| A full round: encrypted draw, sealed offers, verified reveal | Sepolia, from the command line | `test/LastPriceSepolia.ts`, closing tx [`0xecc412d9…`](https://sepolia.etherscan.io/tx/0xecc412d9648565ab23d179d481ea2037d2b81b94e4529cf59223d84641d81b5a) |
-| A full round through the site, alone and with two browsers   | Sepolia, live site             | stalls 3 and 5 (live site) and 1, 2 and 4 (same site run locally) in **Today's market**                                                                    |
-| The opener cannot decrypt her price                          | local mock and Sepolia         | test "nobody can decrypt the floor while the stall is open, not even the opener"; refused in the Sepolia run                                               |
-| A forged closing price is rejected                           | local mock                     | test in `test/LastPrice.ts`                                                                                                                                |
-| Rules, fee, pot and guards                                   | local mock                     | `npx hardhat test`, 17 passing                                                                                                                             |
+| Claim                                                                                  | Where it ran                   | Proof                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The game and the token are deployed and their source matches                           | Sepolia                        | Sourcify, exact match: [game](https://repo.sourcify.dev/11155111/0x8231f1BE36EF728e5E9e4593e482F69E050f4404), [token](https://repo.sourcify.dev/11155111/0x3E60E0eB4E206dA58f60e340572b652cC581d1c8) |
+| A full round: encrypted draw, sealed offer, encrypted payment, verified reveal         | Sepolia, from the command line | `test/LastPriceSepolia.ts`, closing tx [`0x56805334…`](https://sepolia.etherscan.io/tx/0x56805334914bd0fa324cdd0c93ec62dd68082c63111f2ba7bd22c51864a448da)                                           |
+| A full round through the site, alone and with two browsers                             | Sepolia, live site             | stalls 0 and 2 in **Today's market**; stall 0 closing tx [`0x4b8d6e72…`](https://sepolia.etherscan.io/tx/0x4b8d6e72ae09cb2f62828af3117b71e01053ce552719116981fe1efe21af326a)                         |
+| A deal moves exactly the price out of the purse, and only the buyer can read the purse | local mock and Sepolia         | tests "a deal moves exactly the accepted price…" and "gives every buyer one purse…"; purse 60,000 → 55,800 in the Sepolia run                                                                        |
+| The opener cannot decrypt her price                                                    | local mock and Sepolia         | test "nobody can decrypt the floor while the stall is open, not even the opener"; refused in the Sepolia run                                                                                         |
+| A forged closing price is rejected                                                     | local mock                     | test "refuses a closing price the KMS did not sign"                                                                                                                                                  |
+| Rules, fee, pot, purse and guards                                                      | local mock                     | `npx hardhat test`, 21 passing; CI runs them on every push                                                                                                                                           |
 
-Not done: stakes in a confidential token (the fee is plain test ETH), any defence against one person playing with many
-keys beyond the stall rent, a mainnet deployment, and an outside audit. See [Limits](#limits).
+Not done: any defence against one person playing with many keys beyond the stall rent, a pot in the confidential token
+(the pot is plain test ETH), a use for the naira the trader collects, a mainnet deployment, and an outside audit. See
+[Limits](#limits).
 
 ## Measured on Sepolia
 
 All numbers are from 12 Dec 2026, on a home connection in Nigeria, against the live contract.
 
-**In the browser.** The site times every step and shows the numbers under the game. One round on the live site (stall
-3):
+**In the browser.** The site times every step and shows the numbers under the game. Four offers on the live site, in two
+rounds:
 
-| Step                          | Offer 1 | Offer 2 |
-| ----------------------------- | ------- | ------- |
-| Encrypt the offer in the page | 4.4 s   | 4.0 s   |
-| Offer transaction confirmed   | 4.9 s   | 13.6 s  |
-| Decrypt the private answer    | 6.7 s   | 4.7 s   |
+| Step                                    | Offer A | Offer B | Offer C | Offer D |
+| --------------------------------------- | ------- | ------- | ------- | ------- |
+| Encrypt the offer in the page           | 4.6 s   | 5.2 s   | 4.6 s   | 5.7 s   |
+| Offer transaction confirmed             | 3.2 s   | 3.3 s   | 13.9 s  | 8.5 s   |
+| Decrypt the answer and the purse (once) | 9.0 s   | 8.2 s   | 6.8 s   | 7.8 s   |
 
-Public decryption of her price at closing took 3.9 s. The whole round took 2 minutes 26 seconds from the first click to
-the verified result, of which 71 seconds were the first walk into the market (key, faucet, loading the encryption,
-opening a stall). That round: price drawn ₦5,785, an offer of ₦5,229 answered "no deal", a walk-away she did not call
-back from, then ₦6,457 answered "deal".
+So a sealed offer is answered in 17 to 25 seconds, most of it Sepolia's block time. Public decryption of her price at
+closing took 4.7 s and 5.6 s. Offer A is stall 0 of the current contract: price drawn ₦6,468, an offer of ₦8,457
+answered "deal", the purse went from ₦60,000 to ₦51,543, and the stall closed in
+[`0x4b8d6e72…`](https://sepolia.etherscan.io/tx/0x4b8d6e72ae09cb2f62828af3117b71e01053ce552719116981fe1efe21af326a).
+[The offer transaction](https://sepolia.etherscan.io/tx/0xa9a54a751c5989ad7f021101a46112111c21cf1ea82d6e18e9c5a2c84c8a0646)
+carries no amount, in its input or in its token transfer. Offers B to D are one round on the deployment just before it
+(same code; the redeploy only changed comments): ₦12,915 and ₦17,830 answered "no deal", ₦24,383 answered "deal" against
+a price of ₦19,519, purse ₦35,617.
 
-After that round the faucet was changed to open a new player's stall in the same request as the gas money. Two later
-walks into the market took 32 and 36 seconds when started three seconds after the page loaded; most of that is the
-browser downloading Zama's public encryption parameters (4.6 MB), which the page starts fetching as soon as it opens.
+The first walk into the market (key, faucet, loading the encryption, a stall) is the slow part. It took 32 and 36
+seconds in two runs on a good evening and 99 and 147 seconds in two runs on a bad one. The page starts downloading
+Zama's public encryption parameters (4.6 MB) as soon as it opens, and the faucet opens the new player's stall in the
+same request as the gas money, so the wait is mostly that download. A whole round, from the first click to the verified
+result, took between 2 minutes 20 seconds and 4 minutes 30 seconds.
 
-A second test put two browsers at one stall: both got a deal, at ₦24,383 and ₦24,382, and the contract paid the pot to
-the lower one.
+A second test put two browsers at one stall of the current contract (stall 2, the same site run locally): the second
+buyer joined the first one's stall, both got a deal, at ₦24,383 and ₦24,382 against a price of ₦18,189, and the contract
+paid the pot of 0.0001 test ETH to the lower one.
 
 **From the command line** with [`test/LastPriceSepolia.ts`](test/LastPriceSepolia.ts), which plays one full round:
 
-| Step                           | Time         | Gas                                        |
-| ------------------------------ | ------------ | ------------------------------------------ |
-| Open a stall (price drawn)     | 10.0 s       | 1,025,376                                  |
-| Encrypt one offer              | 6.6 to 7.0 s |                                            |
-| Offer transaction              | 3.8 to 9.3 s | 2,206,720 (first offer), 1,463,483 (later) |
-| Decrypt the private answer     | 2.8 to 3.6 s |                                            |
-| Leave (starts the reveal)      | 13.3 s       |                                            |
-| Public decryption of the price | 3.3 s        |                                            |
-| Close with the KMS proof       | 11.1 s       |                                            |
+| Step                                 | Time   | Gas                                                     |
+| ------------------------------------ | ------ | ------------------------------------------------------- |
+| Open a stall (price drawn)           | 8.4 s  | 927,456                                                 |
+| Encrypt one offer                    | 9.6 s  |                                                         |
+| Offer transaction (with the payment) | 9.8 s  | 4,042,308 to 4,302,756 (first offer), 2,485,183 (later) |
+| Decrypt the private answer           | 5.6 s  |                                                         |
+| Decrypt the purse                    | 3.1 s  |                                                         |
+| Leave (starts the reveal)            | 24.1 s |                                                         |
+| Public decryption of the price       | 10.2 s |                                                         |
+| Close with the KMS proof             | 9.3 s  |                                                         |
 
-That run: price drawn 6,116, offers of 4,200 and 5,600 both answered "no deal", so the pot moved to the next stall.
-Closed in transaction
-[`0xecc412d9…`](https://sepolia.etherscan.io/tx/0xecc412d9648565ab23d179d481ea2037d2b81b94e4529cf59223d84641d81b5a). In
-the same run the wallet that opened the stall asked to decrypt her price and was refused.
+That run: price drawn 4,032, an offer of 4,200 answered "deal", the purse went from 60,000 to 55,800, and the pot was
+paid in the closing transaction
+[`0x56805334…`](https://sepolia.etherscan.io/tx/0x56805334914bd0fa324cdd0c93ec62dd68082c63111f2ba7bd22c51864a448da). In
+the same run the wallet that opened the stall asked to decrypt her price and was refused. The first offer costs more gas
+because it also hands the buyer their purse.
 
 ## Run it
 
@@ -167,7 +192,7 @@ Contract and tests (Node 20 or newer):
 
 ```sh
 npm install
-npx hardhat test            # 17 tests on the local FHEVM mock
+npx hardhat test            # 21 tests on the local FHEVM mock
 ```
 
 A live round on Sepolia needs a funded key in `.env` (`DEPLOYER_KEY=0x…`):
@@ -192,7 +217,9 @@ the player can read that; nobody can decrypt the price while the stall is open; 
 more; closing verifies the KMS signatures and refuses a forged price; ties go to the first buyer; every answer agrees
 with the price revealed at closing; the walk-away rule; a stall shuts early once every visitor has left; the entry fee
 is taken once, half to the pot and half as rent; the pot is paid to the best buyer at closing, or carried to the next
-stall when nobody got a deal; the order-of-play guards.
+stall when nobody got a deal; the order-of-play guards; every buyer gets one purse of 60,000 that only they can read and
+that is not refilled; a deal moves exactly the accepted price out of the purse and later offers move nothing; an offer
+the purse cannot cover is no deal even above her price; only the market can move a buyer's money without their approval.
 
 ## Limits
 
@@ -200,12 +227,19 @@ stall when nobody got a deal; the order-of-play guards.
   comes back, so walking the price up with N throwaway keys costs N half-fees even for someone who ends up winning the
   pot. On testnet that fee is free test ETH, so the cost is not real here, and the fee is a fixed amount we picked, not
   one tuned against the size of the pot.
-- **Stakes are plain test ETH, not a confidential token.** The fee is the same public amount for everyone, so there is
-  nothing in it to hide. The naira prices are game numbers; no naira moves.
+- **The money is play money.** Deals are paid in Market Naira, a confidential token with no value that the game mints
+  (it is not the Nigerian naira). A new key gets a new purse, so the purse limits one key, not one person. The naira the
+  trader collects stays in the game contract as an encrypted balance nobody can read or spend. The entry fee and the pot
+  are plain test ETH: the fee is the same public amount for everyone, so there is nothing in it to hide.
+- **The market is a built-in operator of its own token.** That is what lets a deal be paid inside the offer transaction
+  with no approval step. It can only move the amount of an offer the trader accepted, and only from the buyer who made
+  it (see `offer` in the contract), but it is a power an ordinary token would not give a game.
+- **The first walk into the market is slow on a slow connection**, because the browser has to download Zama's public
+  encryption parameters before it can seal an offer.
 - A round needs about a dozen seconds per transaction because of Sepolia's block time, plus the encryption and
   decryption times above.
-- If a buyer joins a stall and wanders off without leaving, the others at that stall wait for closing time (seven
-  minutes after it opened) before her price is opened. Playing at a fresh stall avoids this.
+- If a buyer joins a stall and wanders off without leaving, the others at that stall wait for closing time (ten minutes
+  after it opened) before her price is opened. Playing at a fresh stall avoids this.
 - The faucet is a small wallet with a per-address top-up and a simple rate limit. If it is empty the site tells you
   which address to fund yourself.
 
@@ -214,25 +248,36 @@ stall when nobody got a deal; the order-of-play guards.
 The requirements and criteria are quoted from the
 [Season 5 page](https://www.zama.org/post/zama-developer-program-mainnet-season-5-confidential-gaming).
 
-| The brief asks for                                                       | Where it is met                                                                               |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| "a game built on the Zama Protocol and deployed to Sepolia testnet"      | contract `0x3A15…4b8a` on Sepolia, [What Zama does here](#what-zama-does-here)                |
-| "Smart contract and frontend"                                            | [`contracts/LastPrice.sol`](contracts/LastPrice.sol), [`frontend/`](frontend), live site      |
-| "Clear documentation"                                                    | this file; comments on every function in the contract                                         |
-| Gameplay and UX: "Is the game fun and intuitive?"                        | [Try it](#try-it-no-wallet-no-keys-about-two-minutes): no wallet, three offers, one walk-away |
-| Confidentiality design: "Would the game break if the state were public?" | [Why it needs encryption](#why-it-needs-encryption)                                           |
-| Fairness: randomness generated onchain, players can verify outcomes      | [Fairness](#fairness); the **Check it yourself** panel after every round                      |
-| Functionality: a full round can be played and verified on Sepolia        | [What ran where](#what-ran-where), [Measured on Sepolia](#measured-on-sepolia)                |
-| Code quality: clean, well-tested, documented                             | [What the tests cover](#what-the-tests-cover), 17 tests plus a live Sepolia round             |
+| The brief asks for                                                       | Where it is met                                                                          |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| "a game built on the Zama Protocol and deployed to Sepolia testnet"      | contract `0x8231…4404` on Sepolia, [What Zama does here](#what-zama-does-here)           |
+| "Smart contract and frontend"                                            | [`contracts/LastPrice.sol`](contracts/LastPrice.sol), [`frontend/`](frontend), live site |
+| "Clear documentation"                                                    | this file; comments on every function in the contract                                    |
+| Gameplay and UX: "Is the game fun and intuitive?"                        | [Try it](#try-it-no-wallet-no-keys): no wallet, three offers, one walk-away              |
+| Confidentiality design: "Would the game break if the state were public?" | [Why it needs encryption](#why-it-needs-encryption)                                      |
+| Fairness: randomness generated onchain, players can verify outcomes      | [Fairness](#fairness); the **Check it yourself** panel after every round                 |
+| Functionality: a full round can be played and verified on Sepolia        | [What ran where](#what-ran-where), [Measured on Sepolia](#measured-on-sepolia)           |
+| Code quality: clean, well-tested, documented                             | [What the tests cover](#what-the-tests-cover), 21 tests plus a live Sepolia round        |
+
+The submission form adds these to the list:
+
+| The form asks for                                                             | Where it is met                                                                                  |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| "Uses ERC-7984 confidential tokens (where applicable)"                        | [`contracts/MarketNaira.sol`](contracts/MarketNaira.sol): deals are paid from an encrypted purse |
+| "Only the right players can decrypt the values relevant to them"              | the table in [Why it needs encryption](#why-it-needs-encryption); tests on who can read what     |
+| "Demonstrates a game that could not exist on a transparent chain"             | [Why it needs encryption](#why-it-needs-encryption)                                              |
+| The disclaimer "This project is not audited, endorsed or operated by Zama. …" | top of this file and the foot of the site                                                        |
 
 ## Layout
 
 ```
 contracts/LastPrice.sol      the game
+contracts/MarketNaira.sol    the ERC-7984 token buyers pay in
 test/LastPrice.ts            local tests
 test/LastPriceSepolia.ts     one timed round on Sepolia
 tasks/LastPrice.ts           lastprice:close, reveals and closes a stall from the command line
 deploy/deploy.ts             deployment
+scripts/verify-sourcify.py   verifies both contracts on Sourcify
 frontend/                    the site (React, ethers, Zama relayer SDK)
 frontend/api/faucet.ts       test-gas faucet
 ```
