@@ -34,10 +34,23 @@ describe("LastPrice on Sepolia", function () {
     }
   }
 
+  /** Public RPCs sit behind a load balancer, so a read just after a transaction can hit a node one block behind. */
+  async function read<T>(fn: () => Promise<T>, ok: (v: T) => boolean = () => true): Promise<T> {
+    for (let i = 1; ; i++) {
+      try {
+        const v = await fn();
+        if (ok(v) || i >= 8) return v;
+      } catch (e) {
+        if (i >= 8) throw e;
+      }
+      await sleep(2500);
+    }
+  }
+
   before(async function () {
     if (fhevm.isMock) this.skip();
     const d = await deployments.get("LastPrice");
-    addr = d.address;
+    addr = ethers.getAddress(d.address); // the relayer SDK wants the checksummed form
     game = (await ethers.getContractAt("LastPrice", addr)) as unknown as LastPrice;
     [player] = await ethers.getSigners();
   });
@@ -47,14 +60,18 @@ describe("LastPrice on Sepolia", function () {
     log(`contract ${addr}, player ${player.address}`);
 
     const stallId = Number(await game.stallCount());
-    const openTx = await timed("openStall tx", async () => {
-      const tx = await game.connect(player).openStall(10_000, 3_000, 4096, OPEN_FOR);
-      return tx.wait();
-    }, 1);
+    const openTx = await timed(
+      "openStall tx",
+      async () => {
+        const tx = await game.connect(player).openStall(10_000, 3_000, 4096, OPEN_FOR);
+        return tx.wait();
+      },
+      1,
+    );
     log(`stall ${stallId} opened in tx ${openTx!.hash}, gas ${openTx!.gasUsed}`);
-    const closesAt = Number((await game.stallInfo(stallId)).closesAt);
+    const closesAt = Number((await read(() => game.stallInfo(stallId))).closesAt);
 
-    const h0 = await game.stallHandles(stallId);
+    const h0 = await read(() => game.stallHandles(stallId));
     let floorLeaked = true;
     try {
       await fhevm.userDecryptEuint(FhevmType.euint32, h0.floor, addr, player);
@@ -69,12 +86,20 @@ describe("LastPrice on Sepolia", function () {
       const enc = await timed(`encrypt offer ${amount}`, () =>
         fhevm.createEncryptedInput(addr, player.address).add32(amount).encrypt(),
       );
-      const rc = await timed(`offer tx`, async () => {
-        const tx = await game.connect(player).offer(stallId, enc.handles[0], enc.inputProof);
-        return tx.wait();
-      }, 1);
+      const rc = await timed(
+        `offer tx`,
+        async () => {
+          const tx = await game.connect(player).offer(stallId, enc.handles[0], enc.inputProof);
+          return tx.wait();
+        },
+        1,
+      );
       log(`offer gas ${rc!.gasUsed}`);
-      const v = await game.visitOf(stallId, player.address);
+      const made = answers.length + 1;
+      const v = await read(
+        () => game.visitOf(stallId, player.address),
+        (x) => Number(x.offers) === made,
+      );
       const deal = await timed(`decrypt answer`, () => fhevm.userDecryptEbool(v.lastAnswer, addr, player));
       log(`offer ${amount}: ${deal ? "DEAL" : "no deal"}`);
       answers.push({ amount, deal });
@@ -82,7 +107,10 @@ describe("LastPrice on Sepolia", function () {
     }
 
     await timed("walkAway tx", async () => (await game.connect(player).walkAway(stallId)).wait(), 1);
-    const v = await game.visitOf(stallId, player.address);
+    const v = await read(
+      () => game.visitOf(stallId, player.address),
+      (x) => x.walked,
+    );
     const calledBack = await timed("decrypt called back", () => fhevm.userDecryptEbool(v.calledBack, addr, player));
     const paid = await timed("decrypt paid", () => fhevm.userDecryptEuint(FhevmType.euint32, v.paid, addr, player));
     log(`called back: ${calledBack}, paid: ${paid}`);
@@ -93,18 +121,23 @@ describe("LastPrice on Sepolia", function () {
       await sleep(wait * 1000);
     }
     await timed("requestReveal tx", async () => (await game.requestReveal(stallId)).wait(), 4);
-    const h = await game.stallHandles(stallId);
+    const h = await read(() => game.stallHandles(stallId));
     const res = await timed("public decryption", () => fhevm.publicDecrypt([h.floor, h.best, h.bestBuyer]), 10);
     const closeRc = await timed(
       "closeStall tx",
       async () => (await game.closeStall(stallId, res.abiEncodedClearValues, res.decryptionProof)).wait(),
       1,
     );
-    const info = await game.stallInfo(stallId);
+    const info = await read(
+      () => game.stallInfo(stallId),
+      (x) => x.closed,
+    );
     log(`closed in tx ${closeRc!.hash}: floor ${info.floor}, best ${info.best}, best buyer ${info.bestBuyer}`);
 
     expect(info.closed).to.eq(true);
-    expect(info.floor).to.be.gte(3_000).and.lt(3_000 + 4096);
+    expect(info.floor)
+      .to.be.gte(3_000)
+      .and.lt(3_000 + 4096);
     for (const a of answers) expect(a.deal).to.eq(BigInt(a.amount) >= info.floor);
     const dealt = answers.find((a) => a.deal);
     expect(paid).to.eq(BigInt(dealt ? dealt.amount : 0));

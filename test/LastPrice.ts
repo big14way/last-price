@@ -150,7 +150,10 @@ describe("LastPrice", function () {
     await (await game.requestReveal(0)).wait();
     const h = await game.stallHandles(0);
     const res = await fhevm.publicDecrypt([h.floor, h.best, h.bestBuyer]);
-    const forged = ethers.AbiCoder.defaultAbiCoder().encode(["uint32", "uint32", "address"], [9_999, 5_100, bob.address]);
+    const forged = ethers.AbiCoder.defaultAbiCoder().encode(
+      ["uint32", "uint32", "address"],
+      [9_999, 5_100, bob.address],
+    );
     await expect(game.closeStall(0, forged, res.decryptionProof)).to.be.reverted;
     await (await game.closeStall(0, res.abiEncodedClearValues, res.decryptionProof)).wait();
     await expect(game.closeStall(0, res.abiEncodedClearValues, res.decryptionProof)).to.be.revertedWithCustomError(

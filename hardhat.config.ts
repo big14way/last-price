@@ -12,6 +12,7 @@ import "solidity-coverage";
 import { existsSync, readFileSync } from "fs";
 
 import "./tasks/accounts";
+import "./tasks/LastPrice";
 
 // Run 'npx hardhat vars setup' to see the list of variables that need to be set
 
