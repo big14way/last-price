@@ -17,7 +17,7 @@ describe("LastPrice", function () {
   });
 
   beforeEach(async function () {
-    if (!fhevm.isMock) this.skip();
+    if (!fhevm.isMock) this.skip(); // local mock only
     const factory = (await ethers.getContractFactory("LastPrice")) as LastPrice__factory;
     game = (await factory.deploy()) as LastPrice;
     addr = await game.getAddress();
