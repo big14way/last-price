@@ -385,6 +385,12 @@ export default function App() {
                       I'm done, open her price
                     </button>
                   </div>
+                  {!g.fheReady && (
+                    <p className="fine loading">
+                      Zama's encryption is still downloading in the background. You can make your offer now: it is
+                      sealed as soon as the download finishes.
+                    </p>
+                  )}
                   {tooMuch && (
                     <p className="fine warn">
                       Your purse holds {naira(g.purse!)}. Offer that or less: she cannot take money you do not have.
@@ -450,9 +456,11 @@ export default function App() {
             </>
           )}
 
-          {Object.keys(g.timings).length > 0 && (
+          {g.timings.seal != null && (
             <p className="timings">
               Measured on this visit:
+              {g.timings.load != null &&
+                ` encryption loaded ${(g.timings.load / 1000).toFixed(0)} s after the page opened ·`}
               {g.timings.seal != null && ` seal ${(g.timings.seal / 1000).toFixed(1)} s ·`}
               {g.timings.offerTx != null && ` transaction ${(g.timings.offerTx / 1000).toFixed(1)} s ·`}
               {g.timings.answer != null && ` private answer ${(g.timings.answer / 1000).toFixed(1)} s`}

@@ -1066,3 +1066,10 @@ button {
   background: #fff8e6;
   font-size: 15px;
 }
+
+.fine.loading {
+  padding: 8px 12px;
+  border: 2px dashed var(--ink);
+  border-radius: 10px;
+  background: #fff8e6;
+}

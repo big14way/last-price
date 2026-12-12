@@ -31,14 +31,15 @@ you money, and the payment itself is an encrypted token transfer.
 
 ## Try it (no wallet, no keys)
 
-1. Open https://lastpricehq.vercel.app and press **Start bargaining**. Four steps tick off (game key, gas money from the
-   faucet, Zama's encryption, her stall) and you are at Mama Tega's stall with a line that reads "her last price is
-   between X and Y". The header shows your purse: ₦60,000, "only you can read this". On a fast connection this takes
-   about half a minute; most of it is the browser downloading Zama's public encryption parameters (4.6 MB), and on a
-   slow line we have seen it take two minutes.
+1. Open https://lastpricehq.vercel.app and press **Start bargaining**. Three steps tick off (game key, gas money from
+   the faucet, her stall) and you are at Mama Tega's stall with a line that reads "her last price is between X and Y".
+   This takes about half a minute. The header shows your purse: ₦60,000, "only you can read this". Zama's public
+   encryption parameters (4.6 MB) download in the background from the moment the page opens; if they are not in yet, a
+   note says so and your first offer is sealed as soon as they are.
 2. Type an amount inside that range and press **Offer ₦… (sealed)**. Four timed steps run (seal, send, she compares,
-   your private answer), each transaction with a link to Etherscan. After 15 to 30 seconds she answers **deal** or **no
-   deal**, and the range line narrows. On a deal the purse in the header drops by exactly what you paid.
+   your private answer), each transaction with a link to Etherscan. After 15 to 40 seconds (Sepolia's block time varies)
+   she answers **deal** or **no deal**, and the range line narrows. On a deal the purse in the header drops by exactly
+   what you paid.
 3. Press **Walk away** once if you like. She either calls you back (you were close) or lets you go (you were not). Offer
    again; you have three offers in all.
 4. Press **I'm done, open her price** (or **Open her last price** after a deal). In about a minute you see her real last
@@ -84,16 +85,17 @@ If her last price sat in normal contract storage, anyone could read it and offer
 If offers were public, every buyer would see where the others got "no deal" and "deal" and copy the lowest accepted
 price.
 
-| Value                              | Who can read it while the stall is open                 | After closing                      |
-| ---------------------------------- | ------------------------------------------------------- | ---------------------------------- |
-| Her last price                     | nobody (not the opener, not the deployer, not the site) | public, verified                   |
-| Your offers                        | nobody, the contract only sees ciphertext               | stay private                       |
-| Her answer to you (deal / no deal) | you                                                     | stays private                      |
-| Whether she called you back        | you                                                     | stays private                      |
-| The price you paid                 | you                                                     | public only if it is the best deal |
-| Your purse (Market Naira balance)  | you                                                     | stays private                      |
-| What an offer moved from the purse | you (the amount is encrypted, deal or no deal)          | stays private                      |
-| Best deal and best buyer           | nobody                                                  | public, verified                   |
+| Value                                                        | Who can read it while the stall is open                 | After closing                      |
+| ------------------------------------------------------------ | ------------------------------------------------------- | ---------------------------------- |
+| Her last price                                               | nobody (not the opener, not the deployer, not the site) | public, verified                   |
+| Your offers                                                  | nobody, the contract only sees ciphertext               | stay private                       |
+| Her answer to you (deal / no deal)                           | you                                                     | stays private                      |
+| Whether she called you back                                  | you                                                     | stays private                      |
+| The price you paid                                           | you                                                     | public only if it is the best deal |
+| Your purse (Market Naira balance)                            | you                                                     | stays private                      |
+| What an offer moved from the purse                           | you (the amount is encrypted, deal or no deal)          | stays private                      |
+| Best deal and best buyer                                     | nobody                                                  | public, verified                   |
+| That an address made an offer, walked away or left, and when | everyone (plain events; no amount or answer in them)    | public                             |
 
 ## Fairness
 
@@ -156,14 +158,14 @@ answered "deal", the purse went from ₦60,000 to ₦51,543, and the stall close
 [`0x4b8d6e72…`](https://sepolia.etherscan.io/tx/0x4b8d6e72ae09cb2f62828af3117b71e01053ce552719116981fe1efe21af326a).
 [The offer transaction](https://sepolia.etherscan.io/tx/0xa9a54a751c5989ad7f021101a46112111c21cf1ea82d6e18e9c5a2c84c8a0646)
 carries no amount, in its input or in its token transfer. Offers B to D are one round on the deployment just before it
-(same code; the redeploy only changed comments): ₦12,915 and ₦17,830 answered "no deal", ₦24,383 answered "deal" against
-a price of ₦19,519, purse ₦35,617.
+(`0x95443F01Be903b9CCF5f03a125221C0C5ABfE17a`, same code; the redeploy only changed comments): ₦12,915 and ₦17,830
+answered "no deal", ₦24,383 answered "deal" against a price of ₦19,519, purse ₦35,617.
 
-The first walk into the market (key, faucet, loading the encryption, a stall) is the slow part. It took 32 and 36
-seconds in two runs on a good evening and 99 and 147 seconds in two runs on a bad one. The page starts downloading
-Zama's public encryption parameters (4.6 MB) as soon as it opens, and the faucet opens the new player's stall in the
-same request as the gas money, so the wait is mostly that download. A whole round, from the first click to the verified
-result, took between 2 minutes 20 seconds and 4 minutes 30 seconds.
+The first walk into the market (key, faucet, a stall) took 30 seconds after the last change, which lets the player reach
+the stall while Zama's public encryption parameters (4.6 MB) are still downloading. Before that change the walk-in
+waited for the download and took 32 to 157 seconds depending on the line; on a slow line that wait now falls on the
+first offer's "Seal" step instead. A whole round, from the first click to the verified result, took between 2 minutes 20
+seconds and 4 minutes 30 seconds.
 
 A second test put two browsers at one stall of the current contract (stall 2, the same site run locally): the second
 buyer joined the first one's stall, both got a deal, at ₦24,383 and ₦24,382 against a price of ₦18,189, and the contract
@@ -236,8 +238,10 @@ the purse cannot cover is no deal even above her price; only the market can move
 - **The market is a built-in operator of its own token.** That is what lets a deal be paid inside the offer transaction
   with no approval step. It can only move the amount of an offer the trader accepted, and only from the buyer who made
   it (see `offer` in the contract), but it is a power an ordinary token would not give a game.
-- **The first walk into the market is slow on a slow connection**, because the browser has to download Zama's public
+- **The first offer is slow on a slow connection**, because the browser has to finish downloading Zama's public
   encryption parameters before it can seal an offer.
+- An abandoned stall keeps its price sealed and its pot unpaid until somebody presses "Open her price" in the market
+  table after closing time. Anyone can; nothing does it automatically.
 - A round needs about a dozen seconds per transaction because of Sepolia's block time, plus the encryption and
   decryption times above.
 - If a buyer joins a stall and wanders off without leaving, the others at that stall wait for closing time (ten minutes

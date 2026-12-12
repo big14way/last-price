@@ -75,6 +75,7 @@ export type Moment = "hello" | "ready" | "nodeal" | "deal" | "callback" | "nocal
 export type Game = {
   address: string | null;
   balance: bigint | null;
+  fheReady: boolean; // Zama's encryption (WASM and the network's public parameters) has finished loading
   purse: number | null; // Market Naira left, decrypted with this player's key; null until it has been read
   stall: Stall | null; // the stall this player is at
   next: Stall | null; // an open stall a newcomer would walk into
@@ -174,6 +175,7 @@ export function useGame() {
   const [g, setG] = useState<Game>({
     address: hasPlayerKey() ? playerWallet().address : null,
     balance: null,
+    fheReady: false,
     purse: null,
     stall: null,
     next: null,
@@ -274,7 +276,12 @@ export function useGame() {
 
   // First load: warm up the encryption library, read the market, and pick up an unfinished visit.
   useEffect(() => {
-    fhe().catch(() => {});
+    fhe()
+      .then(() => {
+        time("load", performance.now());
+        patch({ fheReady: true });
+      })
+      .catch(() => {});
     (async () => {
       try {
         const { ledger } = await refresh();
@@ -329,11 +336,6 @@ export function useGame() {
         const run = runner("enter", "Walking into the market", [
           { label: "Make your game key", note: "Made in this browser. No wallet to install.", state: "todo" },
           { label: "Get gas money from our faucet", note: "A little Sepolia test ETH, free.", state: "todo" },
-          {
-            label: "Load Zama's encryption",
-            note: "It runs in this page, so your offers leave it already sealed.",
-            state: "todo",
-          },
           { label: joinId != null ? "Join the stall" : "She sets up and picks her secret price", state: "todo" },
         ]);
 
@@ -362,33 +364,31 @@ export function useGame() {
         patch({ balance });
         run.done(1, { note: "You have gas money." });
 
+        // Zama's encryption keeps loading in the background (it started when the page opened). The player can look
+        // at the stall and type an offer meanwhile; sealing the first offer waits for it.
         run.start(2);
-        await fhe();
-        time("load", run.done(2));
-
-        run.start(3);
         const { ledger } = await refresh();
         const target = joinId != null ? ledger.find((s) => s.id === joinId && joinable(s)) : undefined;
         if (target) {
-          run.done(3, {
+          run.done(2, {
             note: `Stall ${target.id} is open, with ${target.visitors} ${target.visitors === 1 ? "buyer" : "buyers"} so far.`,
           });
           await sitAt(w, target);
         } else {
           const count = Number(await retry(() => reader.stallCount()));
           const goods = GOODS[count % GOODS.length];
-          run.note(3, {
+          run.note(2, {
             label: "She sets up and picks her secret price",
             note: "The chain draws a random number and encrypts it. Nobody sees it.",
           });
           if (joinId != null)
-            run.note(3, {
+            run.note(2, {
               note: "That stall has just closed, so she opens a fresh one. The chain draws a new secret price.",
             });
           let openTx = "";
           let rc = null;
           if (openedForUs) {
-            run.note(3, { link: openedForUs });
+            run.note(2, { link: openedForUs });
             rc = await provider.waitForTransaction(openedForUs, 1, 45_000).catch(() => null);
             if (rc?.status === 1) openTx = openedForUs;
             else rc = null;
@@ -396,7 +396,7 @@ export function useGame() {
           if (!rc) {
             rc = await send(w, "openStall", [goods.ask, goods.lowest, goods.span, STALL_SECONDS], (h) => {
               openTx = h;
-              run.note(3, { link: h });
+              run.note(2, { link: h });
             });
           }
           let id = count;
@@ -412,7 +412,7 @@ export function useGame() {
             () => fetchStall(id).catch(() => null),
             (s) => !!s,
           );
-          time("open", run.done(3));
+          time("open", run.done(2));
           await sitAt(w, stall!, { openTx });
         }
         patch({ moment: "ready" });
@@ -431,7 +431,9 @@ export function useGame() {
         const run = runner("offer", `Offering ${naira(amount)}`, [
           {
             label: "Seal your offer",
-            note: "Encrypted in your browser. The number itself never leaves this page.",
+            note: ref.current.fheReady
+              ? "Encrypted in your browser. The number itself never leaves this page."
+              : "Zama's encryption is finishing its download, then your offer is encrypted in this page.",
             state: "todo",
           },
           { label: "Hand it to her", note: "A transaction on Sepolia carries the sealed offer.", state: "todo" },
@@ -450,6 +452,7 @@ export function useGame() {
         run.start(0);
         const sealed = await sealOffer(amount, w.address);
         time("seal", run.done(0));
+        if (!ref.current.fheReady) patch({ fheReady: true });
 
         run.start(1);
         let hash = "";
