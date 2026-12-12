@@ -1,110 +1,134 @@
-# FHEVM Hardhat Template
+# Last Price
 
-A Hardhat-based template for developing Fully Homomorphic Encryption (FHE) enabled Solidity smart contracts using the
-FHEVM protocol by Zama.
+Last Price is a haggling game on Zama's FHEVM: every player bargains with the same market trader, and her lowest price
+is an encrypted onchain random number that nobody can read until her stall closes.
 
-## Quick Start
+Built for the Zama Developer Program, Mainnet Season 5 (Confidential Gaming). It runs on Ethereum Sepolia.
 
-For detailed instructions see:
-[FHEVM Hardhat Quick Start Tutorial](https://docs.zama.ai/protocol/solidity-guides/getting-started/quick-start-tutorial)
+- Contract:
+  [`0xDE3DE3c0a9d9181439b6cA919019de5d228a6018`](https://sepolia.etherscan.io/address/0xDE3DE3c0a9d9181439b6cA919019de5d228a6018)
+- Code: [`contracts/LastPrice.sol`](contracts/LastPrice.sol), tests in [`test/`](test), the site in
+  [`frontend/`](frontend)
 
-### Prerequisites
+## How a round goes
 
-- **Node.js**: Version 20 or higher
-- **npm or yarn/pnpm**: Package manager
+1. Mama Tega opens her stall. The contract draws her **last price** (the least she will sell for) as an encrypted random
+   number inside a published range. Her asking price and the range are public. Her last price is not.
+2. You make up to **three sealed offers**. Each offer is encrypted in your browser. The contract compares it with her
+   price under FHE and stores an encrypted answer that only you can decrypt: **deal** or **no deal**.
+3. A deal is final: the first offer she accepts is the price you pay. So you want to go as low as you dare, and you only
+   get three tries.
+4. Once per stall you can **walk away**. She calls you back only if your last offer was within an eighth of the range of
+   her price. That answer is encrypted for you alone as well.
+5. When every buyer has left (or at closing time) the stall shuts. Her last price, the best deal and who made it are
+   decrypted in public, and the contract checks the decryption before it accepts the result. The lowest deal wins the
+   stall.
 
-### Installation
+There is no wallet to install. The site makes a key in your browser and a small faucet gives it test gas.
 
-1. **Install dependencies**
+## Why it needs encryption
 
-   ```bash
-   npm install
-   ```
+If her last price sat in normal contract storage, anyone could read it and offer exactly that. There would be no game.
+If offers were public, every buyer would see where the others got "no deal" and "deal" and copy the lowest accepted
+price.
 
-2. **Set up environment variables**
+| Value                              | Who can read it while the stall is open                 | After closing                      |
+| ---------------------------------- | ------------------------------------------------------- | ---------------------------------- |
+| Her last price                     | nobody (not the opener, not the deployer, not the site) | public, verified                   |
+| Your offers                        | nobody, the contract only sees ciphertext               | stay private                       |
+| Her answer to you (deal / no deal) | you                                                     | stays private                      |
+| Whether she called you back        | you                                                     | stays private                      |
+| The price you paid                 | you                                                     | public only if it is the best deal |
+| Best deal and best buyer           | nobody                                                  | public, verified                   |
 
-   ```bash
-   npx hardhat vars set MNEMONIC
+## Fairness
 
-   # Set your Infura API key for network access
-   npx hardhat vars set INFURA_API_KEY
+- **Randomness.** `openStall` sets the price with `FHE.randEuint32(span) + lowest`. It is drawn by the Zama coprocessor
+  as ciphertext. Whoever sends the transaction learns nothing, which is why anyone may open a stall. A test checks that
+  the opener cannot decrypt it, and the same check was run on Sepolia.
+- **Same rule for everyone.** Every offer is compared with the same ciphertext by the same code. Ties go to whoever
+  offered first.
+- **Verified reveal.** `closeStall` calls `FHE.checkSignatures` on the three decrypted values. A closing price that
+  Zama's KMS did not sign is rejected (there is a test for a forged price).
+- **Answers can be audited afterwards.** Once the price is public, the site lists each of your offers next to the answer
+  you got, so you can see that every "no deal" was below it and every "deal" was not.
 
-   # Optional: Set Etherscan API key for contract verification
-   npx hardhat vars set ETHERSCAN_API_KEY
-   ```
+## Measured on Sepolia
 
-3. **Compile and test**
+Measured with [`test/LastPriceSepolia.ts`](test/LastPriceSepolia.ts) on a home connection in Nigeria, 12 Dec 2026. The
+test plays one full round against the live contract.
 
-   ```bash
-   npm run compile
-   npm run test
-   ```
+| Step                           | Time         | Gas                    |
+| ------------------------------ | ------------ | ---------------------- |
+| Open a stall (price drawn)     | 15.0 s       | 1,021,053              |
+| Encrypt one offer              | 6.5 to 7.2 s |                        |
+| Offer transaction              | 23 to 35 s   | 1,461,350 to 1,977,963 |
+| Decrypt the private answer     | 2.8 to 5.4 s |                        |
+| Leave (starts the reveal)      | 4.2 s        |                        |
+| Public decryption of the price | 3.3 s        |                        |
+| Close with the KMS proof       | 5.7 s        |                        |
 
-4. **Deploy to local network**
+The round in that run: price drawn 5,028, first offer 4,200 answered "no deal", second offer 5,600 answered "deal",
+closed in transaction
+[`0x589d9b89…`](https://sepolia.etherscan.io/tx/0x589d9b899a2729aeb49fcaa255499312f58bae5bfb94459ef565cecf0d5a1cbb).
 
-   ```bash
-   # Start a local FHEVM-ready node
-   npx hardhat node
-   # Deploy to local network
-   npx hardhat deploy --network localhost
-   ```
+## Run it
 
-5. **Deploy to Sepolia Testnet**
+Contract and tests (Node 20 or newer):
 
-   ```bash
-   # Deploy to Sepolia
-   npx hardhat deploy --network sepolia
-   # Verify contract on Etherscan
-   npx hardhat verify --network sepolia <CONTRACT_ADDRESS>
-   ```
+```sh
+npm install
+npx hardhat test            # 14 tests on the local FHEVM mock
+```
 
-6. **Test on Sepolia Testnet**
+A live round on Sepolia needs a funded key in `.env` (`DEPLOYER_KEY=0x…`):
 
-   ```bash
-   # Once deployed, you can run a simple test on Sepolia.
-   npx hardhat test --network sepolia
-   ```
+```sh
+npx hardhat test --network sepolia test/LastPriceSepolia.ts
+```
 
-## 📁 Project Structure
+The site:
+
+```sh
+cd frontend
+npm install
+npm run dev                 # http://localhost:5183
+```
+
+For the faucet to work locally, put a funded Sepolia key in `frontend/.env.local` as `FAUCET_KEY=0x…`. Without it you
+can still play by sending a little Sepolia ETH to the game key the site shows you.
+
+## What the tests cover
+
+`test/LastPrice.ts` (local mock): the price stays inside the published range; an offer below it gets "no deal" and only
+the player can read that; nobody can decrypt the price while the stall is open; a deal is final; three offers and no
+more; closing verifies the KMS signatures and refuses a forged price; ties go to the first buyer; every answer agrees
+with the price revealed at closing; the walk-away rule; a stall shuts early once every visitor has left; the
+order-of-play guards.
+
+## Limits
+
+- **Entry is free on testnet, so one person can probe with many keys.** Each key gets three answers, and enough
+  throwaway keys could walk the price up one step at a time. With real stakes each visit would pay an entry fee in a
+  confidential token (ERC-7984), which makes that walk cost more than it wins. That is not built.
+- The game is play money. Nothing is paid out to the winner yet.
+- A round needs about a dozen seconds per transaction because of Sepolia's block time, plus the encryption and
+  decryption times above.
+- The faucet is a small wallet with a per-address top-up and a simple rate limit. If it is empty the site tells you
+  which address to fund yourself.
+
+## Layout
 
 ```
-fhevm-hardhat-template/
-├── contracts/           # Smart contract source files
-│   └── FHECounter.sol   # Example FHE counter contract
-├── deploy/              # Deployment scripts
-├── tasks/               # Hardhat custom tasks
-├── test/                # Test files
-├── hardhat.config.ts    # Hardhat configuration
-└── package.json         # Dependencies and scripts
+contracts/LastPrice.sol      the game
+test/LastPrice.ts            local tests
+test/LastPriceSepolia.ts     one timed round on Sepolia
+tasks/LastPrice.ts           lastprice:close, reveals and closes a stall from the command line
+deploy/deploy.ts             deployment
+frontend/                    the site (React, ethers, Zama relayer SDK)
+frontend/api/faucet.ts       test-gas faucet
 ```
 
-## 📜 Available Scripts
+## License
 
-| Script             | Description              |
-| ------------------ | ------------------------ |
-| `npm run compile`  | Compile all contracts    |
-| `npm run test`     | Run all tests            |
-| `npm run coverage` | Generate coverage report |
-| `npm run lint`     | Run linting checks       |
-| `npm run clean`    | Clean build artifacts    |
-
-## 📚 Documentation
-
-- [FHEVM Documentation](https://docs.zama.ai/fhevm)
-- [FHEVM Hardhat Setup Guide](https://docs.zama.ai/protocol/solidity-guides/getting-started/setup)
-- [FHEVM Testing Guide](https://docs.zama.ai/protocol/solidity-guides/development-guide/hardhat/write_test)
-- [FHEVM Hardhat Plugin](https://docs.zama.ai/protocol/solidity-guides/development-guide/hardhat)
-
-## 📄 License
-
-This project is licensed under the BSD-3-Clause-Clear License. See the [LICENSE](LICENSE) file for details.
-
-## 🆘 Support
-
-- **GitHub Issues**: [Report bugs or request features](https://github.com/zama-ai/fhevm/issues)
-- **Documentation**: [FHEVM Docs](https://docs.zama.ai)
-- **Community**: [Zama Discord](https://discord.gg/zama)
-
----
-
-**Built with ❤️ by the Zama team**
+BSD-3-Clause-Clear, as in Zama's Hardhat template this repository started from.
