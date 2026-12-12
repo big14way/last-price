@@ -5,6 +5,8 @@ is an encrypted onchain random number that nobody can read until her stall close
 
 Built for the Zama Developer Program, Mainnet Season 5 (Confidential Gaming). It runs on Ethereum Sepolia.
 
+> This project is not audited, endorsed or operated by Zama. Use at your own risk.
+
 - **Play it:** https://lastpricehq.vercel.app (no wallet needed, a round takes about two minutes)
 - Contract:
   [`0x3A15C445b5973655C237E43654f71f728c924b8a`](https://sepolia.etherscan.io/address/0x3A15C445b5973655C237E43654f71f728c924b8a)
