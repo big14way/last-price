@@ -72,19 +72,29 @@ export function revertName(e: unknown): string | null {
 /** Sepolia's base fee is a few hundred wei, so a fixed tip of 0.01 gwei gets a transaction into the next block. */
 const TIP = 10_000_000n;
 
-/** Sends a transaction with some gas headroom (FHE work varies a little from call to call) and waits for it. */
+/**
+ * Gas limits that do not depend on the estimate. `leave` costs about 45,000 gas when other buyers are still
+ * at the stall and about 420,000 when it is the last one out and starts the reveal. An estimate made a block
+ * too early picks the cheap path, so the limit always covers the expensive one.
+ */
+const GAS_FLOOR: Record<string, bigint> = { leave: 800_000n, requestReveal: 800_000n };
+
+/** Sends a transaction with gas headroom (FHE work varies a little from call to call) and waits for it. */
 export async function send(
   w: Wallet,
   method: string,
   args: unknown[],
   onHash?: (hash: string) => void,
+  boost = 13n,
 ): Promise<ContractTransactionReceipt> {
   const c = writer(w);
   const fn = c.getFunction(method);
   const gas = await retry(() => fn.estimateGas(...args), 4);
   const block = await retry(() => provider.getBlock("latest"));
+  const wanted = (gas * boost) / 10n;
+  const floor = GAS_FLOOR[method] ?? 0n;
   const overrides = {
-    gasLimit: (gas * 13n) / 10n,
+    gasLimit: wanted > floor ? wanted : floor,
     maxPriorityFeePerGas: TIP,
     maxFeePerGas: (block?.baseFeePerGas ?? 0n) * 2n + TIP,
   };
@@ -102,6 +112,11 @@ export async function send(
     try {
       rc = await tx.wait(1, 120_000);
     } catch (e) {
+      const failed = (e as { receipt?: { gasUsed: bigint } }).receipt;
+      if (failed && boost < 30n && failed.gasUsed * 100n >= overrides.gasLimit * 95n) {
+        // It ran out of gas: the chain's state moved between the estimate and the block. Once more, with room.
+        return send(w, method, args, onHash, 30n);
+      }
       if (isRevert(e)) throw e;
       await sleep(2000);
     }

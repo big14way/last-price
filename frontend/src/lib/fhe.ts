@@ -42,10 +42,19 @@ export function fhe(): Promise<Sdk> {
 /** Encrypts an offer in the browser. The plain number never leaves this page. */
 export async function sealOffer(amount: number, player: string): Promise<{ handle: string; proof: string }> {
   const inst = await fhe();
-  const input = inst.createEncryptedInput(CONTRACT, player);
-  input.add32(amount);
-  const { handles, inputProof } = await input.encrypt();
-  return { handle: hexlify(handles[0]), proof: hexlify(inputProof) };
+  let last: unknown;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const input = inst.createEncryptedInput(CONTRACT, player);
+      input.add32(amount);
+      const { handles, inputProof } = await input.encrypt();
+      return { handle: hexlify(handles[0]), proof: hexlify(inputProof) };
+    } catch (e) {
+      last = e; // the relayer checks the proof of the sealed offer; a dropped connection is worth another try
+      await sleep(2000);
+    }
+  }
+  throw last;
 }
 
 type Session = { address: string; publicKey: string; privateKey: string; signature: string; start: number; days: number };

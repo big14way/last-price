@@ -128,6 +128,7 @@ function friendly(e: unknown): string {
   if (name === "AlreadyLeft") return "You already left this stall.";
   if (name) return `The contract refused: ${name}.`;
   const code = (e as { code?: string })?.code;
+  if (code === "CALL_EXCEPTION") return "That transaction failed onchain. Nothing was lost. Try again.";
   if (code === "INSUFFICIENT_FUNDS") return "Your game key ran out of gas money. Reload the page to top it up.";
   const msg = (e as Error)?.message ?? String(e);
   if (/fetch|network|timeout|ENOTFOUND|Failed to/i.test(msg)) return "The network dropped. Check your connection and try again.";
@@ -509,6 +510,68 @@ export function useGame() {
     settle();
   }, [g, settle]);
 
+  /** Opens the price of a stall whose closing time passed with nobody left to do it. Anyone may. */
+  const openStale = useCallback(
+    (id: number) =>
+      guarded(async () => {
+        const run = runner("settle", `Opening the price of stall ${id}`, [
+          { label: "Gas money and encryption", state: "todo" },
+          { label: "Ask for the reveal", note: "Closing time has passed, so anyone may ask.", state: "todo" },
+          { label: "Zama's KMS opens her price", note: "The key holders decrypt her price and the best deal, and sign them.", state: "todo" },
+          { label: "The contract checks the signatures", note: "It refuses any number the KMS did not sign.", state: "todo" },
+        ]);
+        run.start(0);
+        const w = playerWallet();
+        patch({ address: w.address });
+        let balance = await balanceOf(w.address);
+        if (balance < MIN_BALANCE) {
+          await askFaucet(w.address);
+          const until = Date.now() + 90_000;
+          while (balance < MIN_BALANCE && Date.now() < until) {
+            await sleep(2500);
+            balance = await balanceOf(w.address);
+          }
+          if (balance < MIN_BALANCE) throw new Error(`No gas money arrived. You can send a little Sepolia ETH to ${w.address} and try again.`);
+        }
+        await fhe();
+        run.done(0);
+
+        run.start(1);
+        let stall = await fetchStall(id);
+        if (!stall.revealRequested) {
+          try {
+            await send(w, "requestReveal", [id], (h) => run.note(1, { link: h }));
+          } catch (e) {
+            if (revertName(e) !== "AlreadyRequested") throw e;
+          }
+          stall = await readUntil(
+            () => fetchStall(id),
+            (x) => x.revealRequested,
+          );
+        }
+        run.done(1);
+        if (!stall.closed) {
+          run.start(2);
+          const h = await retry(() => reader.stallHandles(id));
+          const revealed = await readPublic([h.floor, h.best, h.bestBuyer]);
+          run.done(2, { note: `Her last price was ${naira(revealed.floor)}. Now the contract checks it.` });
+          run.start(3);
+          try {
+            await send(w, "closeStall", [id, revealed.cleartexts, revealed.proof], (x) => run.note(3, { link: x }));
+          } catch (e) {
+            if (revertName(e) !== "StallShut") throw e;
+          }
+          await readUntil(
+            () => fetchStall(id),
+            (x) => x.closed,
+          );
+          run.done(3);
+        }
+        await refresh();
+      }),
+    [guarded, runner, patch, refresh],
+  );
+
   /** Looks up the closing transaction of a stall somebody else closed, for the verification panel. */
   const findCloseTx = useCallback(async (id: number): Promise<string | null> => {
     try {
@@ -541,5 +604,5 @@ export function useGame() {
   const paid = dealOffer?.amount ?? (g.notes.paid && g.notes.paid > 0 ? g.notes.paid : null);
   const hasDeal = !!dealOffer || (g.notes.paid ?? 0) > 0;
 
-  return { g, enter, offer, walk, settle: retrySettle, again, dismissError, findCloseTx, offersLeft, hasDeal, paid };
+  return { g, enter, offer, walk, settle: retrySettle, again, dismissError, findCloseTx, openStale, offersLeft, hasDeal, paid };
 }

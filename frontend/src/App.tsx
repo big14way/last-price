@@ -135,7 +135,7 @@ function RangeLine({ stall, notes, value, floor }: { stall: Stall; notes: Notes;
 }
 
 export default function App() {
-  const { g, enter, offer, walk, settle, again, dismissError, findCloseTx, offersLeft, hasDeal, paid } = useGame();
+  const { g, enter, offer, walk, settle, again, dismissError, findCloseTx, openStale, offersLeft, hasDeal, paid } = useGame();
   const now = useNow();
   const view = g.stall ?? g.next;
   const goods = goodsFor(view);
@@ -225,6 +225,8 @@ export default function App() {
               <button onClick={dismissError}>Dismiss</button>
             </div>
           )}
+
+          {!g.entered && g.busy && <Steps busy={g.busy} />}
 
           {!g.entered && !g.busy && (
             <div className="landing">
@@ -405,7 +407,20 @@ export default function App() {
         </div>
       </section>
 
-      <Ledger stalls={g.ledger} me={g.address} now={now} />
+      <Ledger
+        stalls={g.ledger}
+        me={g.address}
+        now={now}
+        onOpen={
+          g.busy
+            ? undefined
+            : (id) => {
+                window.scrollTo({ top: 0, behavior: "smooth" });
+                openStale(id);
+              }
+        }
+        mineId={g.entered && stall ? stall.id : null}
+      />
 
       <footer className="foot">
         <span>
@@ -545,7 +560,7 @@ function Result(p: {
   );
 }
 
-function Ledger({ stalls, me, now }: { stalls: Stall[]; me: string | null; now: number }) {
+function Ledger({ stalls, me, now, onOpen, mineId }: { stalls: Stall[]; me: string | null; now: number; onOpen?: (id: number) => void; mineId: number | null }) {
   return (
     <section className="ledger" id="ledger">
       <h2>Today's market</h2>
@@ -578,7 +593,12 @@ function Ledger({ stalls, me, now }: { stalls: Stall[]; me: string | null; now: 
                 </>
               ) : (
                 <span className="pending">
-                  {s.revealRequested ? "being opened" : s.closesAt > now ? `open · hidden · closes in ${clock(s.closesAt - now)}` : "closing time passed · waiting to be opened"}
+                  {s.revealRequested ? "being opened" : s.closesAt > now ? `open · hidden · closes in ${clock(s.closesAt - now)}` : "closing time passed · still sealed"}
+                  {(s.revealRequested || s.closesAt <= now) && s.id !== mineId && onOpen && (
+                    <button className="link" onClick={() => onOpen(s.id)}>
+                      Open her price
+                    </button>
+                  )}
                 </span>
               )}
             </div>

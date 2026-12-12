@@ -947,6 +947,16 @@ button {
   color: var(--muted);
 }
 
+.tr .link {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-left: 10px;
+  color: var(--indigo);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
 .tr.empty {
   display: block;
   color: var(--muted);

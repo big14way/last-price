@@ -138,8 +138,8 @@ function Wares({ kind }: { kind: Goods["key"] }) {
     );
     return (
       <g stroke={INK} strokeWidth="3" strokeLinejoin="round">
-        {shoe(84, 286, "#23307A")}
-        {shoe(50, 298, "#E8432D")}
+        {shoe(92, 270, "#23307A")}
+        {shoe(48, 286, "#E8432D")}
       </g>
     );
   }
