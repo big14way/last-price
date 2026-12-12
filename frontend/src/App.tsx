@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { formatEther } from "ethers";
 import { StallArt } from "./components/StallArt";
 import { eth } from "./lib/chain";
 import { CONTRACT, EXPLORER, GOODS, MAX_OFFERS, REPO, goodsOf, naira, short, type Goods } from "./lib/config";
@@ -7,6 +8,9 @@ import { useGame, type Busy, type Notes, type Stall } from "./lib/useGame";
 
 const txUrl = (hash: string) => `${EXPLORER}/tx/${hash}`;
 const SITE = "https://lastpricehq.vercel.app";
+/** 50000000000000 wei reads "0.00005": five decimals, without trailing zeros. */
+const ethAmount = (wei: bigint) => Number(formatEther(wei)).toFixed(5).replace(/0+$/, "").replace(/\.$/, "") || "0";
+const pot = (wei: bigint) => `${ethAmount(wei)} test ETH`;
 
 /** The goods a stall sells: matched by its onchain prices, or by its number for a stall opened elsewhere. */
 function goodsFor(stall: Stall | null): Goods {
@@ -210,7 +214,7 @@ export default function App() {
             <b>{goods.name}</b>
             {view && !closed && (
               <span>
-                Stall {view.id} · {view.visitors} {view.visitors === 1 ? "buyer" : "buyers"}
+                Stall {view.id} · {view.visitors} {view.visitors === 1 ? "buyer" : "buyers"} · pot {pot(view.pot)}
                 {!shut && view.closesAt > now ? ` · closes in ${clock(view.closesAt - now)}` : ""}
               </span>
             )}
@@ -243,13 +247,22 @@ export default function App() {
                   <b>At or above it:</b> deal, and it is final.
                 </li>
                 <li>
-                  <b>At closing:</b> her price is opened for everyone, and the lowest deal wins the stall.
+                  <b>At closing:</b> her price is opened for everyone, and the lowest deal wins the pot.
                 </li>
               </ul>
-              <button className="btn primary big" onClick={enter}>
+              <button className="btn primary big" onClick={() => enter()}>
                 Start bargaining
               </button>
-              <p className="fine">No wallet, no sign-up. We make a game key in your browser and give it free test gas. A round takes about two minutes.</p>
+              {g.next && (
+                <button className="btn ghost join" onClick={() => enter(g.next!.id)}>
+                  Or join stall {g.next.id}: {g.next.visitors} {g.next.visitors === 1 ? "buyer" : "buyers"} there, pot {pot(g.next.pot)}, closes in{" "}
+                  {clock(g.next.closesAt - now)}
+                </button>
+              )}
+              <p className="fine">
+                No wallet, no sign-up. We make a game key in your browser and give it free test ETH. Every buyer pays 0.0001 of it with the first offer:
+                half goes into the stall's pot, half is stall rent nobody gets back. A round takes about two minutes.
+              </p>
             </div>
           )}
 
@@ -317,7 +330,8 @@ export default function App() {
                     </button>
                   </div>
                   <p className="fine">
-                    Walk away once: she calls you back only if your last offer was within {naira(band)} of her price. The lowest deal at the stall wins.
+                    Walk away once: she calls you back only if your last offer was within {naira(band)} of her price. The lowest deal at the stall wins
+                    the pot{g.visit.offers === 0 ? "; your first offer pays the 0.0001 test ETH entry fee" : ""}.
                   </p>
                 </div>
               )}
@@ -400,8 +414,8 @@ export default function App() {
             <span className="num">3</span>
             <h3>At closing, everything is opened and checked</h3>
             <p>
-              Zama's key holders decrypt her price and the best deal and sign them. The contract checks those signatures before it accepts the result, so
-              nobody can lie about what her price was.
+              Zama's key holders decrypt her price and the best deal and sign them. The contract checks those signatures before it accepts the result
+              and pays the pot to the lowest deal, so nobody can lie about what her price was.
             </p>
           </article>
         </div>
@@ -489,10 +503,10 @@ function Result(p: {
         {stall.best > 0 ? (
           <>
             Best deal at this stall: <b>{naira(stall.best)}</b> by {iWon ? <b>you</b> : short(stall.bestBuyer)}, out of {stall.visitors}{" "}
-            {stall.visitors === 1 ? "buyer" : "buyers"}.
+            {stall.visitors === 1 ? "buyer" : "buyers"}. {iWon ? <b>You won the pot: {pot(stall.pot)}.</b> : <>The pot of {pot(stall.pot)} went to them.</>}
           </>
         ) : (
-          <>Nobody reached her price at this stall.</>
+          <>Nobody reached her price at this stall, so the pot of {pot(stall.pot)} moves to the next stall.</>
         )}
       </p>
       <div className="row">
@@ -573,7 +587,7 @@ function Ledger({ stalls, me, now, onOpen, mineId }: { stalls: Stall[]; me: stri
           <span>Her last price</span>
           <span>Best deal</span>
           <span>Paid over</span>
-          <span>Buyer</span>
+          <span>Winner · pot</span>
         </div>
         {stalls.length === 0 && <div className="tr empty">Reading the market…</div>}
         {stalls.map((s) => {
@@ -589,7 +603,7 @@ function Ledger({ stalls, me, now, onOpen, mineId }: { stalls: Stall[]; me: stri
                   <span>{naira(s.floor)}</span>
                   <span>{s.best > 0 ? naira(s.best) : "no deal"}</span>
                   <span>{s.best > 0 ? naira(s.best - s.floor) : "—"}</span>
-                  <span>{s.best > 0 ? (mine ? "you" : short(s.bestBuyer)) : "—"}</span>
+                  <span>{s.best > 0 ? `${mine ? "you" : short(s.bestBuyer)} · ${ethAmount(s.pot)}` : "carried over"}</span>
                 </>
               ) : (
                 <span className="pending">

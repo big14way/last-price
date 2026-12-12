@@ -5,8 +5,8 @@ import { JsonRpcProvider, Wallet, isAddress, parseEther } from "ethers";
  * It sends a little Sepolia ETH to an address whose balance is too low to play a round.
  */
 const RPC = process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
-const DRIP = parseEther("0.001"); // several full rounds at Sepolia's usual fees
-const ENOUGH = parseEther("0.00015");
+const DRIP = parseEther("0.001"); // about four rounds: each costs a 0.0001 entry fee plus gas
+const ENOUGH = parseEther("0.0003");
 const PER_HOUR = 5;
 
 const hits = new Map<string, number[]>();

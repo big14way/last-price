@@ -85,15 +85,30 @@ export async function send(
   method: string,
   args: unknown[],
   onHash?: (hash: string) => void,
-  boost = 13n,
+  opts: { value?: bigint; boost?: bigint } = {},
 ): Promise<ContractTransactionReceipt> {
+  const boost = opts.boost ?? 13n;
+  const value = opts.value ?? 0n;
   const c = writer(w);
   const fn = c.getFunction(method);
-  const gas = await retry(() => fn.estimateGas(...args), 4);
+  // A public node can be a block behind our own last transaction and refuse a call that is in fact fine
+  // (seen on Sepolia: closeStall refused with RevealNotRequested right after the reveal was requested).
+  // So a refusal is asked again a few times before it is believed.
+  let gas = 0n;
+  for (let i = 0; ; i++) {
+    try {
+      gas = await retry(() => fn.estimateGas(...args, { value }), 4);
+      break;
+    } catch (e) {
+      if (i >= 3 || !isRevert(e) || (e as { code?: string }).code === "INSUFFICIENT_FUNDS") throw e;
+      await sleep(2000);
+    }
+  }
   const block = await retry(() => provider.getBlock("latest"));
   const wanted = (gas * boost) / 10n;
   const floor = GAS_FLOOR[method] ?? 0n;
   const overrides = {
+    value,
     gasLimit: wanted > floor ? wanted : floor,
     maxPriorityFeePerGas: TIP,
     maxFeePerGas: (block?.baseFeePerGas ?? 0n) * 2n + TIP,
@@ -115,7 +130,7 @@ export async function send(
       const failed = (e as { receipt?: { gasUsed: bigint } }).receipt;
       if (failed && boost < 30n && failed.gasUsed * 100n >= overrides.gasLimit * 95n) {
         // It ran out of gas: the chain's state moved between the estimate and the block. Once more, with room.
-        return send(w, method, args, onHash, 30n);
+        return send(w, method, args, onHash, { value, boost: 30n });
       }
       if (isRevert(e)) throw e;
       await sleep(2000);
@@ -132,7 +147,7 @@ export async function balanceOf(address: string): Promise<bigint> {
 export const eth = (wei: bigint) => Number(formatEther(wei)).toFixed(4);
 
 /** Gas money a new player needs before the first move. The faucet tops up to more than this. */
-export const MIN_BALANCE = 150_000_000_000_000n; // 0.00015 ETH
+export const MIN_BALANCE = 300_000_000_000_000n; // 0.0003 ETH: one entry fee plus a round of gas, with room
 
 export async function askFaucet(address: string): Promise<{ ok: boolean; reason?: string }> {
   try {

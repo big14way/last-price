@@ -13,6 +13,10 @@ import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 contract LastPrice is ZamaEthereumConfig {
     /// @notice Offers one player may make at one stall.
     uint8 public constant MAX_OFFERS = 3;
+    /// @notice Paid once per player per stall, with the first offer.
+    uint256 public constant ENTRY_FEE = 0.0001 ether;
+    /// @notice The part of every entry fee that is stall rent. The rest goes into the stall's pot.
+    uint256 public constant STALL_RENT = ENTRY_FEE / 2;
 
     struct Stall {
         uint32 ask; // the trader's opening price, public
@@ -21,6 +25,7 @@ contract LastPrice is ZamaEthereumConfig {
         uint64 closesAt;
         uint32 visitors;
         uint32 gone; // visitors who said they are finished
+        uint256 pot; // entry fees of this stall, paid to the best buyer at closing
         bool revealRequested;
         bool closed;
         euint32 floor; // the trader's last price
@@ -42,6 +47,11 @@ contract LastPrice is ZamaEthereumConfig {
         euint32 paid; // the price the player bought at, 0 if no deal
     }
 
+    /// @notice Pots nobody won (no deal at the stall). They are added to the next stall that opens.
+    uint256 public carry;
+    /// @notice Stall rent collected so far. No function pays it out: it is gone for whoever paid it.
+    uint256 public rent;
+
     Stall[] private _stalls;
     mapping(uint256 stallId => mapping(address player => Visit)) private _visits;
 
@@ -51,6 +61,8 @@ contract LastPrice is ZamaEthereumConfig {
     event Left(uint256 indexed stallId, address indexed player);
     event RevealRequested(uint256 indexed stallId);
     event StallClosed(uint256 indexed stallId, uint32 floor, uint32 best, address bestBuyer);
+    event PotPaid(uint256 indexed stallId, address indexed winner, uint256 amount);
+    event PotCarried(uint256 indexed stallId, uint256 amount);
 
     error BadStall();
     error StallShut();
@@ -63,6 +75,7 @@ contract LastPrice is ZamaEthereumConfig {
     error RevealNotRequested();
     error AlreadyRequested();
     error BadRange();
+    error WrongFee();
 
     /// @notice Open a stall. Anyone can: the trader's price is drawn by the chain, so the opener learns nothing.
     /// @param ask the opening price shown to players
@@ -79,6 +92,8 @@ contract LastPrice is ZamaEthereumConfig {
         s.lowest = lowest;
         s.span = span;
         s.closesAt = uint64(block.timestamp) + duration;
+        s.pot = carry;
+        carry = 0;
 
         s.floor = FHE.add(FHE.randEuint32(span), lowest);
         s.best = FHE.asEuint32(0);
@@ -92,13 +107,19 @@ contract LastPrice is ZamaEthereumConfig {
 
     /// @notice Make a sealed offer. Only the caller can decrypt the answer.
     /// @dev A deal is final: the first accepted offer is the price paid, later offers change nothing.
-    function offer(uint256 stallId, externalEuint32 encryptedOffer, bytes calldata inputProof) external {
+    /// The first offer at a stall carries ENTRY_FEE, later offers carry nothing. Half of the fee goes into the
+    /// pot the best buyer wins. The other half is stall rent that never comes back, so probing the price with
+    /// many throwaway keys costs half a fee per key even for someone who ends up winning the pot.
+    function offer(uint256 stallId, externalEuint32 encryptedOffer, bytes calldata inputProof) external payable {
         Stall storage s = _open(stallId);
         Visit storage v = _visits[stallId][msg.sender];
         if (v.left) revert AlreadyLeft();
         if (v.offers >= MAX_OFFERS) revert NoOffersLeft();
 
+        if (msg.value != (v.offers == 0 ? ENTRY_FEE : 0)) revert WrongFee();
         if (v.offers == 0) {
+            s.pot += msg.value - STALL_RENT;
+            rent += STALL_RENT;
             s.visitors++;
             v.done = FHE.asEbool(false);
             v.paid = FHE.asEuint32(0);
@@ -206,6 +227,20 @@ contract LastPrice is ZamaEthereumConfig {
         s.bestBuyerClear = bestBuyerClear;
 
         emit StallClosed(stallId, floorClear, bestClear, bestBuyerClear);
+
+        // The lowest deal takes the pot. With no deal, or a winner that cannot receive it, the pot moves on
+        // to the next stall. The pot stays recorded on the stall as what was at stake.
+        uint256 pot = s.pot;
+        bool paid;
+        if (bestBuyerClear != address(0) && pot > 0) {
+            (paid, ) = bestBuyerClear.call{value: pot}("");
+        }
+        if (paid) {
+            emit PotPaid(stallId, bestBuyerClear, pot);
+        } else if (pot > 0) {
+            carry += pot;
+            emit PotCarried(stallId, pot);
+        }
     }
 
     // ---- views ----
@@ -249,6 +284,12 @@ contract LastPrice is ZamaEthereumConfig {
             s.bestClear,
             s.bestBuyerClear
         );
+    }
+
+    /// @notice What is at stake at a stall: the pot share of its entry fees, plus any pot carried over.
+    function potOf(uint256 stallId) external view returns (uint256) {
+        if (stallId >= _stalls.length) revert BadStall();
+        return _stalls[stallId].pot;
     }
 
     /// @notice The three encrypted handles of a stall, in the order closeStall checks them.

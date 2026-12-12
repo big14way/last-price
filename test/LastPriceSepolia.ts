@@ -89,7 +89,8 @@ describe("LastPrice on Sepolia", function () {
       const rc = await timed(
         `offer tx`,
         async () => {
-          const tx = await game.connect(player).offer(stallId, enc.handles[0], enc.inputProof);
+          const value = answers.length === 0 ? await game.ENTRY_FEE() : 0n;
+          const tx = await game.connect(player).offer(stallId, enc.handles[0], enc.inputProof, { value });
           return tx.wait();
         },
         1,
@@ -143,5 +144,11 @@ describe("LastPrice on Sepolia", function () {
     const dealt = answers.find((a) => a.deal);
     expect(paid).to.eq(BigInt(dealt ? dealt.amount : 0));
     expect(info.best).to.eq(dealt ? dealt.amount : 0);
+    // The pot went to the best buyer in the closing transaction, or moved on when nobody got a deal.
+    const pot = await game.potOf(stallId);
+    expect(pot).to.be.gte((await game.ENTRY_FEE()) - (await game.STALL_RENT()));
+    const names = closeRc!.logs.map((l) => game.interface.parseLog(l)?.name);
+    expect(names).to.include(dealt ? "PotPaid" : "PotCarried");
+    log(`pot of ${ethers.formatEther(pot)} ETH: ${dealt ? "paid to the best buyer" : "carried to the next stall"}`);
   });
 });

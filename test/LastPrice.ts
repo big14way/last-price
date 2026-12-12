@@ -6,6 +6,8 @@ import { expect } from "chai";
 import { FhevmType } from "@fhevm/hardhat-plugin";
 
 const HOUR = 3600;
+const FEE = ethers.parseEther("0.0001");
+const SHARE = FEE / 2n; // the half of each fee that goes into the pot; the other half is stall rent
 
 describe("LastPrice", function () {
   let deployer: HardhatEthersSigner, alice: HardhatEthersSigner, bob: HardhatEthersSigner, carol: HardhatEthersSigner;
@@ -25,7 +27,11 @@ describe("LastPrice", function () {
 
   async function offer(player: HardhatEthersSigner, stallId: number, amount: number) {
     const enc = await fhevm.createEncryptedInput(addr, player.address).add32(amount).encrypt();
-    await (await game.connect(player).offer(stallId, enc.handles[0], enc.inputProof)).wait();
+    const first = (await game.visitOf(stallId, player.address)).offers === 0n;
+    const rc = await (
+      await game.connect(player).offer(stallId, enc.handles[0], enc.inputProof, { value: first ? FEE : 0n })
+    ).wait();
+    return rc!;
   }
 
   async function answer(player: HardhatEthersSigner, stallId: number): Promise<boolean> {
@@ -255,5 +261,61 @@ describe("LastPrice", function () {
     expect(info.closed).to.eq(true);
     expect(info.best).to.eq(5_200);
     expect(info.bestBuyer).to.eq(bob.address);
+  });
+
+  it("takes the entry fee once per player, half to the pot and half as rent, and refuses any other amount", async function () {
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    const enc = await fhevm.createEncryptedInput(addr, alice.address).add32(5_500).encrypt();
+    await expect(game.connect(alice).offer(0, enc.handles[0], enc.inputProof)).to.be.revertedWithCustomError(
+      game,
+      "WrongFee",
+    );
+    await expect(
+      game.connect(alice).offer(0, enc.handles[0], enc.inputProof, { value: FEE * 2n }),
+    ).to.be.revertedWithCustomError(game, "WrongFee");
+    await offer(alice, 0, 4_000);
+    expect(await game.potOf(0)).to.eq(SHARE);
+
+    // The second offer is free, and sending the fee again is refused.
+    const again = await fhevm.createEncryptedInput(addr, alice.address).add32(4_500).encrypt();
+    await expect(
+      game.connect(alice).offer(0, again.handles[0], again.inputProof, { value: FEE }),
+    ).to.be.revertedWithCustomError(game, "WrongFee");
+    await offer(alice, 0, 4_500);
+    await offer(bob, 0, 4_100);
+    expect(await game.potOf(0)).to.eq(SHARE * 2n);
+    expect(await game.rent()).to.eq(SHARE * 2n);
+    expect(await ethers.provider.getBalance(addr)).to.eq(FEE * 2n);
+  });
+
+  it("pays the pot to the best buyer when the stall closes", async function () {
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    await offer(alice, 0, 5_900);
+    await offer(bob, 0, 5_400);
+    await offer(carol, 0, 4_000); // no deal, the fee still goes into the pot
+    const before = await ethers.provider.getBalance(bob.address);
+    const { info } = await close(0);
+    expect(info.bestBuyer).to.eq(bob.address);
+    expect(await ethers.provider.getBalance(bob.address)).to.eq(before + SHARE * 3n);
+    // Only the rent is left in the contract, and nothing can take it out.
+    expect(await ethers.provider.getBalance(addr)).to.eq(SHARE * 3n);
+    expect(await game.rent()).to.eq(SHARE * 3n);
+    expect(await game.carry()).to.eq(0);
+  });
+
+  it("carries the pot to the next stall when nobody got a deal", async function () {
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    await offer(alice, 0, 4_000);
+    await offer(bob, 0, 4_500);
+    await close(0);
+    expect(await game.carry()).to.eq(SHARE * 2n);
+
+    await (await game.openStall(10_000, 5_000, 2, HOUR)).wait();
+    expect(await game.carry()).to.eq(0);
+    expect(await game.potOf(1)).to.eq(SHARE * 2n);
+    await offer(carol, 1, 6_000);
+    const before = await ethers.provider.getBalance(carol.address);
+    await close(1);
+    expect(await ethers.provider.getBalance(carol.address)).to.eq(before + SHARE * 3n);
   });
 });

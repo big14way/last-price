@@ -14,7 +14,7 @@ import {
   send,
   sleep,
 } from "./chain";
-import { CONTRACT, DEPLOY_BLOCK, GOODS, MAX_OFFERS, MIN_SECONDS_TO_JOIN, STALL_SECONDS, naira } from "./config";
+import { CONTRACT, DEPLOY_BLOCK, ENTRY_FEE, GOODS, MAX_OFFERS, MIN_SECONDS_TO_JOIN, STALL_SECONDS, naira } from "./config";
 import { ZERO_HANDLE, fhe, readPrivate, readPublic, sealOffer } from "./fhe";
 
 export type Stall = {
@@ -30,6 +30,7 @@ export type Stall = {
   floor: number;
   best: number;
   bestBuyer: string;
+  pot: bigint; // entry fees at stake, in wei
 };
 
 export type OfferRec = { amount: number | null; deal: boolean | null; tx?: string };
@@ -83,7 +84,7 @@ function loadNotes(id: number, address: string): Notes {
 const saveNotes = (id: number, address: string, n: Notes) => localStorage.setItem(notesKey(id, address), JSON.stringify(n));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function toStall(id: number, r: any): Stall {
+function toStall(id: number, r: any, pot: bigint): Stall {
   return {
     id,
     ask: Number(r.ask),
@@ -97,10 +98,14 @@ function toStall(id: number, r: any): Stall {
     floor: Number(r.floor),
     best: Number(r.best),
     bestBuyer: r.bestBuyer,
+    pot,
   };
 }
 
-export const fetchStall = async (id: number) => toStall(id, await retry(() => reader.stallInfo(id)));
+export const fetchStall = async (id: number) => {
+  const [info, pot] = await retry(() => Promise.all([reader.stallInfo(id), reader.potOf(id)]));
+  return toStall(id, info, pot as bigint);
+};
 
 async function fetchVisit(id: number, address: string) {
   const v = await retry(() => reader.visitOf(id, address));
@@ -189,7 +194,8 @@ export function useGame() {
     const ledger = await fetchLedger();
     const cur = ref.current;
     const stall = cur.stall ? (ledger.find((s) => s.id === cur.stall!.id) ?? cur.stall) : null;
-    const next = ledger.find(joinable) ?? null;
+    // A stall worth joining: still open with time left, and somebody is already bargaining there.
+    const next = ledger.find((s) => joinable(s) && s.visitors > 0 && s.id !== cur.stall?.id) ?? null;
     const balance = cur.address ? await balanceOf(cur.address) : null;
     patch({ ledger, stall, next, balance });
     return { ledger, next };
@@ -260,15 +266,18 @@ export function useGame() {
     [patch, refresh],
   );
 
-  /** Walk up to the stall: make a key, get gas money, load the encryption, find or open a stall. */
+  /**
+   * Walk up to a stall: make a key, get gas money, load the encryption, then either join the open stall
+   * `joinId` or open a fresh one (the default, so a round never waits on a stranger who wandered off).
+   */
   const enter = useCallback(
-    () =>
+    (joinId?: number) =>
       guarded(async () => {
         const run = runner("enter", "Walking into the market", [
           { label: "Make your game key", note: "Made in this browser. No wallet to install.", state: "todo" },
           { label: "Get gas money from our faucet", note: "A little Sepolia test ETH, free.", state: "todo" },
           { label: "Load Zama's encryption", note: "It runs in this page, so your offers leave it already sealed.", state: "todo" },
-          { label: "Find her stall", state: "todo" },
+          { label: joinId != null ? "Join the stall" : "She sets up and picks her secret price", state: "todo" },
         ]);
 
         run.start(0);
@@ -299,14 +308,16 @@ export function useGame() {
         time("load", run.done(2));
 
         run.start(3);
-        const { next } = await refresh();
-        if (next) {
-          run.done(3, { note: `Stall ${next.id} is open, with ${next.visitors} ${next.visitors === 1 ? "buyer" : "buyers"} so far.` });
-          await sitAt(w, next);
+        const { ledger } = await refresh();
+        const target = joinId != null ? ledger.find((s) => s.id === joinId && joinable(s)) : undefined;
+        if (target) {
+          run.done(3, { note: `Stall ${target.id} is open, with ${target.visitors} ${target.visitors === 1 ? "buyer" : "buyers"} so far.` });
+          await sitAt(w, target);
         } else {
           const count = Number(await retry(() => reader.stallCount()));
           const goods = GOODS[count % GOODS.length];
           run.note(3, { label: "She sets up and picks her secret price", note: "The chain draws a random number and encrypts it. Nobody sees it." });
+          if (joinId != null) run.note(3, { note: "That stall has just closed, so she opens a fresh one. The chain draws a new secret price." });
           let openTx = "";
           const rc = await send(w, "openStall", [goods.ask, goods.lowest, goods.span, STALL_SECONDS], (h) => {
             openTx = h;
@@ -354,11 +365,17 @@ export function useGame() {
 
         run.start(1);
         let hash = "";
-        const pending = send(w, "offer", [stall.id, sealed.handle, sealed.proof], (h) => {
-          hash = h;
-          run.done(1, { link: h });
-          run.start(2);
-        });
+        const pending = send(
+          w,
+          "offer",
+          [stall.id, sealed.handle, sealed.proof],
+          (h) => {
+            hash = h;
+            run.done(1, { link: h });
+            run.start(2);
+          },
+          { value: visit.offers === 0 ? ENTRY_FEE : 0n }, // the first offer carries the entry fee into the pot
+        );
         await pending;
         time("offerTx", run.done(2));
 
@@ -424,6 +441,9 @@ export function useGame() {
         let stall = await fetchStall(id);
         let notes = start.notes;
         const mustLeave = !start.visit.left && start.visit.offers > 0 && !stall.revealRequested && stall.closesAt > nowSec() + 20;
+        // True when this browser is the natural one to close the stall: its leaving shut it, or it is still
+        // at the stall at closing time. A buyer who left earlier lets the others go first.
+        let iShutIt = !mustLeave && !start.visit.left;
         const run = runner("settle", "Closing the stall", [
           { label: mustLeave ? "Tell her you are done" : "Closing time", note: "When every buyer has left, the stall shuts.", state: "todo" },
           { label: "Zama's KMS opens her price", note: "The key holders decrypt her price and the best deal, and sign them.", state: "todo" },
@@ -449,6 +469,7 @@ export function useGame() {
             (s) => s.gone > start.stall!.gone || s.revealRequested,
             8,
           );
+          iShutIt = stall.revealRequested;
           patch({ stall });
         }
         if (!stall.revealRequested) {
@@ -469,6 +490,15 @@ export function useGame() {
         }
         run.done(0);
 
+        if (!stall.closed && !iShutIt) {
+          // Another buyer's leaving shut the stall, and their browser is already closing it. Give it a head
+          // start, so two browsers do not both pay to submit the same proof.
+          run.start(1, { note: "The last buyer out is closing the stall." });
+          for (let i = 0; i < 6 && !stall.closed; i++) {
+            await sleep(2500);
+            stall = await fetchStall(id);
+          }
+        }
         if (!stall.closed) {
           run.start(1);
           const h = await retry(() => reader.stallHandles(id));
@@ -485,7 +515,8 @@ export function useGame() {
             notes = { ...notes, closeTx: hash };
             saveNotes(id, w.address, notes);
           } catch (e) {
-            if (revertName(e) !== "StallShut") throw e; // someone else closed it first
+            // Fine if somebody else closed it first, whether the node refused our call or it failed in the block.
+            if (!(await fetchStall(id).catch(() => null))?.closed && revertName(e) !== "StallShut") throw e;
           }
           stall = await readUntil(
             () => fetchStall(id),
@@ -559,7 +590,7 @@ export function useGame() {
           try {
             await send(w, "closeStall", [id, revealed.cleartexts, revealed.proof], (x) => run.note(3, { link: x }));
           } catch (e) {
-            if (revertName(e) !== "StallShut") throw e;
+            if (!(await fetchStall(id).catch(() => null))?.closed && revertName(e) !== "StallShut") throw e;
           }
           await readUntil(
             () => fetchStall(id),
