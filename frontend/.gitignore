@@ -9,3 +9,4 @@ public/relayer-sdk.js
 public/tfhe_bg.wasm
 public/kms_lib_bg.wasm
 public/workerHelpers.js
+.env*

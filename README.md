@@ -5,10 +5,15 @@ is an encrypted onchain random number that nobody can read until her stall close
 
 Built for the Zama Developer Program, Mainnet Season 5 (Confidential Gaming). It runs on Ethereum Sepolia.
 
+- **Play it:** https://lastpricehq.vercel.app (no wallet needed, a round takes about two minutes)
 - Contract:
   [`0xDE3DE3c0a9d9181439b6cA919019de5d228a6018`](https://sepolia.etherscan.io/address/0xDE3DE3c0a9d9181439b6cA919019de5d228a6018)
+  on Sepolia, source verified on
+  [Sourcify](https://repo.sourcify.dev/11155111/0xDE3DE3c0a9d9181439b6cA919019de5d228a6018)
 - Code: [`contracts/LastPrice.sol`](contracts/LastPrice.sol), tests in [`test/`](test), the site in
   [`frontend/`](frontend)
+- Measured in the browser on Sepolia: a sealed offer is answered in **about 15 seconds** (encrypt 4.5 s, transaction 4.9
+  s, private answer 5.5 s); the closing reveal takes 4 s.
 
 ## How a round goes
 
@@ -55,8 +60,21 @@ price.
 
 ## Measured on Sepolia
 
-Measured with [`test/LastPriceSepolia.ts`](test/LastPriceSepolia.ts) on a home connection in Nigeria, 12 Dec 2026. The
-test plays one full round against the live contract.
+All numbers are from 12 Dec 2026, on a home connection in Nigeria, against the live contract.
+
+**In the browser** (the site times every step and shows the numbers under the game). One round on stall 1:
+
+| Step                          | Offer 1 | Offer 2 | Offer 3 |
+| ----------------------------- | ------- | ------- | ------- |
+| Encrypt the offer in the page | 4.5 s   | 4.6 s   | 4.0 s   |
+| Offer transaction confirmed   | 4.9 s   | 13.6 s  | 7.1 s   |
+| Decrypt the private answer    | 5.5 s   | 3.6 s   | 6.3 s   |
+
+Public decryption of her price at closing took 4.0 s. Walking into the market for the first time (key, faucet, loading
+the encryption, opening a stall) took 28 s. That round: price drawn ₦29,723, offers of ₦20,915 and ₦25,830 answered "no
+deal", ₦32,383 answered "deal".
+
+**From the command line** with [`test/LastPriceSepolia.ts`](test/LastPriceSepolia.ts), which plays one full round:
 
 | Step                           | Time         | Gas                    |
 | ------------------------------ | ------------ | ---------------------- |
@@ -68,9 +86,10 @@ test plays one full round against the live contract.
 | Public decryption of the price | 3.3 s        |                        |
 | Close with the KMS proof       | 5.7 s        |                        |
 
-The round in that run: price drawn 5,028, first offer 4,200 answered "no deal", second offer 5,600 answered "deal",
-closed in transaction
-[`0x589d9b89…`](https://sepolia.etherscan.io/tx/0x589d9b899a2729aeb49fcaa255499312f58bae5bfb94459ef565cecf0d5a1cbb).
+That run: price drawn 5,028, first offer 4,200 answered "no deal", second offer 5,600 answered "deal", closed in
+transaction
+[`0x589d9b89…`](https://sepolia.etherscan.io/tx/0x589d9b899a2729aeb49fcaa255499312f58bae5bfb94459ef565cecf0d5a1cbb). The
+script waits longer between polls than the site does, which is why its transactions look slower.
 
 ## Run it
 
@@ -92,7 +111,7 @@ The site:
 ```sh
 cd frontend
 npm install
-npm run dev                 # http://localhost:5183
+npm run dev                 # http://localhost:5183, or the next free port
 ```
 
 For the faucet to work locally, put a funded Sepolia key in `frontend/.env.local` as `FAUCET_KEY=0x…`. Without it you

@@ -150,6 +150,12 @@ export default function App() {
     if (stall) setAmount(startAt);
   }, [stall?.id, startAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // After a "no deal" the same amount or less would waste an offer, so the input moves up to what is still possible.
+  const knownLo = stall ? knownRange(stall, g.notes).lo : 0;
+  useEffect(() => {
+    if (knownLo > 0) setAmount((a) => (a < knownLo ? Math.ceil(knownLo / 50) * 50 : a));
+  }, [knownLo]);
+
   const lastOffer = g.notes.offers[g.notes.offers.length - 1];
   const band = stall ? Math.floor(stall.span / 8) : Math.floor(goods.span / 8);
   const speech = line({

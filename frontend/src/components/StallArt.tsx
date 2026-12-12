@@ -180,6 +180,7 @@ export function StallArt({ goods, mood, askLabel }: { goods: Goods; mood: Mood; 
       <rect x="440" y="70" width="14" height="340" fill="#9B6A2C" stroke={INK} strokeWidth="4" />
 
       {/* Mama Tega */}
+      <g transform="translate(12 46) scale(0.95)">
       <g className={shake} style={{ transformOrigin: "242px 300px" }}>
         <path d="M168 336 q0 -96 74 -96 q74 0 74 96z" fill="#1E8E5A" stroke={INK} strokeWidth="4" />
         {[0, 1, 2, 3].map((i) => (
@@ -203,11 +204,12 @@ export function StallArt({ goods, mood, askLabel }: { goods: Goods; mood: Mood; 
         <Face mood={mood} />
         <Arms mood={mood} />
       </g>
+      </g>
 
       {/* counter */}
       <rect x="20" y="336" width="440" height="80" rx="6" fill="#1E8E5A" stroke={INK} strokeWidth="4" />
       <rect x="20" y="336" width="440" height="16" fill="#167048" stroke={INK} strokeWidth="4" />
-      <rect x="150" y="364" width="180" height="36" rx="6" fill="#FFF6E3" stroke={INK} strokeWidth="3" />
+      <rect x="128" y="364" width="224" height="36" rx="6" fill="#FFF6E3" stroke={INK} strokeWidth="3" />
       <text x="240" y="389" textAnchor="middle" fontFamily="'Bricolage Grotesque Variable', sans-serif" fontWeight="800" fontSize="19" fill={INK}>
         MAMA TEGA STORES
       </text>
@@ -227,13 +229,20 @@ export function StallArt({ goods, mood, askLabel }: { goods: Goods; mood: Mood; 
       </g>
 
       {/* awning */}
-      <g stroke={INK} strokeWidth="4" strokeLinejoin="round">
-        <path d="M10 18 h460 l10 56 h-480z" fill="#E8432D" />
-        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-          <path key={i} d={`M${i * 60} 74 q30 34 60 0z`} fill={i % 2 ? "#E8432D" : "#FFF6E3"} />
-        ))}
+      <defs>
+        <clipPath id="canopy">
+          <path d="M10 18 h460 l10 56 h-480z" />
+        </clipPath>
+      </defs>
+      <path d="M10 18 h460 l10 56 h-480z" fill="#E8432D" />
+      <g clipPath="url(#canopy)">
         {[1, 3, 5, 7].map((i) => (
-          <path key={i} d={`M${12 + i * 57.5} 18 h57.5 l${1.25 * 1} 56 h-60z`} fill="#FFF6E3" strokeWidth="0" />
+          <path key={i} d={`M${10 + i * 57.5} 18 h57.5 l${(i + 1 - 4) * 2.5} 56 h-60 z`} fill="#FFF6E3" />
+        ))}
+      </g>
+      <g stroke={INK} strokeWidth="4" strokeLinejoin="round">
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          <path key={i} d={`M${i * 60} 74 q30 34 60 0z`} fill={i % 2 ? "#FFF6E3" : "#E8432D"} />
         ))}
         <path d="M10 18 h460 l10 56 h-480z" fill="none" />
       </g>
