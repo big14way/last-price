@@ -459,8 +459,6 @@ export default function App() {
           {g.timings.seal != null && (
             <p className="timings">
               Measured on this visit:
-              {g.timings.load != null &&
-                ` encryption loaded ${(g.timings.load / 1000).toFixed(0)} s after the page opened ·`}
               {g.timings.seal != null && ` seal ${(g.timings.seal / 1000).toFixed(1)} s ·`}
               {g.timings.offerTx != null && ` transaction ${(g.timings.offerTx / 1000).toFixed(1)} s ·`}
               {g.timings.answer != null && ` private answer ${(g.timings.answer / 1000).toFixed(1)} s`}
