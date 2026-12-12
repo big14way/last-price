@@ -287,8 +287,10 @@ export function useGame() {
 
         run.start(1);
         let balance = await balanceOf(w.address);
+        let openedForUs: string | undefined; // a stall the faucet opened while it sent the gas money
         if (balance < MIN_BALANCE) {
-          const asked = await askFaucet(w.address);
+          const asked = await askFaucet(w.address, joinId == null);
+          openedForUs = asked.openHash;
           const until = Date.now() + 90_000;
           while (balance < MIN_BALANCE && Date.now() < until) {
             await sleep(2500);
@@ -319,10 +321,19 @@ export function useGame() {
           run.note(3, { label: "She sets up and picks her secret price", note: "The chain draws a random number and encrypts it. Nobody sees it." });
           if (joinId != null) run.note(3, { note: "That stall has just closed, so she opens a fresh one. The chain draws a new secret price." });
           let openTx = "";
-          const rc = await send(w, "openStall", [goods.ask, goods.lowest, goods.span, STALL_SECONDS], (h) => {
-            openTx = h;
-            run.note(3, { link: h });
-          });
+          let rc = null;
+          if (openedForUs) {
+            run.note(3, { link: openedForUs });
+            rc = await provider.waitForTransaction(openedForUs, 1, 45_000).catch(() => null);
+            if (rc?.status === 1) openTx = openedForUs;
+            else rc = null;
+          }
+          if (!rc) {
+            rc = await send(w, "openStall", [goods.ask, goods.lowest, goods.span, STALL_SECONDS], (h) => {
+              openTx = h;
+              run.note(3, { link: h });
+            });
+          }
           let id = count;
           for (const log of rc.logs) {
             try {
@@ -501,8 +512,10 @@ export function useGame() {
         }
         if (!stall.closed) {
           run.start(1);
-          const h = await retry(() => reader.stallHandles(id));
-          const revealed = await readPublic([h.floor, h.best, h.bestBuyer]);
+          const revealed = await readPublic(async () => {
+            const h = await retry(() => reader.stallHandles(id));
+            return [h.floor, h.best, h.bestBuyer];
+          });
           time("reveal", run.done(1, { note: `Her last price was ${naira(revealed.floor)}. Now the contract checks it.` }));
 
           run.start(2);
@@ -583,8 +596,10 @@ export function useGame() {
         run.done(1);
         if (!stall.closed) {
           run.start(2);
-          const h = await retry(() => reader.stallHandles(id));
-          const revealed = await readPublic([h.floor, h.best, h.bestBuyer]);
+          const revealed = await readPublic(async () => {
+            const h = await retry(() => reader.stallHandles(id));
+            return [h.floor, h.best, h.bestBuyer];
+          });
           run.done(2, { note: `Her last price was ${naira(revealed.floor)}. Now the contract checks it.` });
           run.start(3);
           try {

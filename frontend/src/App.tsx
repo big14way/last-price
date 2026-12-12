@@ -15,7 +15,9 @@ const pot = (wei: bigint) => `${ethAmount(wei)} test ETH`;
 /** The goods a stall sells: matched by its onchain prices, or by its number for a stall opened elsewhere. */
 function goodsFor(stall: Stall | null): Goods {
   if (!stall) return GOODS[0];
-  return GOODS.find((x) => x.ask === stall.ask && x.lowest === stall.lowest && x.span === stall.span) ?? goodsOf(stall.id);
+  return (
+    GOODS.find((x) => x.ask === stall.ask && x.lowest === stall.lowest && x.span === stall.span) ?? goodsOf(stall.id)
+  );
 }
 
 function useNow() {
@@ -60,7 +62,8 @@ function Steps({ busy }: { busy: Busy }) {
       <h3>{busy.title}</h3>
       <ol>
         {busy.steps.map((s, i) => {
-          const secs = s.state === "doing" && s.startedAt ? (Date.now() - s.startedAt) / 1000 : s.ms != null ? s.ms / 1000 : null;
+          const secs =
+            s.state === "doing" && s.startedAt ? (Date.now() - s.startedAt) / 1000 : s.ms != null ? s.ms / 1000 : null;
           return (
             <li key={i} className={s.state}>
               <span className="dot">{s.state === "done" ? "✓" : i + 1}</span>
@@ -113,7 +116,12 @@ function RangeLine({ stall, notes, value, floor }: { stall: Stall; notes: Notes;
         {notes.offers.map(
           (o, i) =>
             o.amount != null && (
-              <span key={i} className={`mark ${o.deal ? "deal" : "nodeal"}`} style={{ left: pct(o.amount) }} title={naira(o.amount)}>
+              <span
+                key={i}
+                className={`mark ${o.deal ? "deal" : "nodeal"}`}
+                style={{ left: pct(o.amount) }}
+                title={naira(o.amount)}
+              >
                 {i + 1}
               </span>
             ),
@@ -139,7 +147,8 @@ function RangeLine({ stall, notes, value, floor }: { stall: Stall; notes: Notes;
 }
 
 export default function App() {
-  const { g, enter, offer, walk, settle, again, dismissError, findCloseTx, openStale, offersLeft, hasDeal, paid } = useGame();
+  const { g, enter, offer, walk, settle, again, dismissError, findCloseTx, openStale, offersLeft, hasDeal, paid } =
+    useGame();
   const now = useNow();
   const view = g.stall ?? g.next;
   const goods = goodsFor(view);
@@ -195,7 +204,13 @@ export default function App() {
           <a href="#ledger">Today's market</a>
           <span className="chip net">Sepolia testnet</span>
           {g.address && (
-            <a className="chip" href={`${EXPLORER}/address/${g.address}`} target="_blank" rel="noreferrer" title="Your game key, kept in this browser">
+            <a
+              className="chip"
+              href={`${EXPLORER}/address/${g.address}`}
+              target="_blank"
+              rel="noreferrer"
+              title="Your game key, kept in this browser"
+            >
               {short(g.address)}
               {g.balance != null && <em> · {eth(g.balance)} ETH</em>}
             </a>
@@ -236,8 +251,8 @@ export default function App() {
             <div className="landing">
               <h1>Haggle with a trader whose last price nobody knows.</h1>
               <p className="lede">
-                Mama Tega's lowest price is a random number, drawn and encrypted on Ethereum. You can't see it. We can't see it. Whoever opened her stall
-                can't see it. You get three sealed offers, and she answers only you.
+                Mama Tega's lowest price is a random number, drawn and encrypted on Ethereum. You can't see it. We can't
+                see it. Whoever opened her stall can't see it. You get three sealed offers, and she answers only you.
               </p>
               <ul className="facts">
                 <li>
@@ -255,13 +270,14 @@ export default function App() {
               </button>
               {g.next && (
                 <button className="btn ghost join" onClick={() => enter(g.next!.id)}>
-                  Or join stall {g.next.id}: {g.next.visitors} {g.next.visitors === 1 ? "buyer" : "buyers"} there, pot {pot(g.next.pot)}, closes in{" "}
-                  {clock(g.next.closesAt - now)}
+                  Or join stall {g.next.id}: {g.next.visitors} {g.next.visitors === 1 ? "buyer" : "buyers"} there, pot{" "}
+                  {pot(g.next.pot)}, closes in {clock(g.next.closesAt - now)}
                 </button>
               )}
               <p className="fine">
-                No wallet, no sign-up. We make a game key in your browser and give it free test ETH. Every buyer pays 0.0001 of it with the first offer:
-                half goes into the stall's pot, half is stall rent nobody gets back. A round takes about two minutes.
+                No wallet, no sign-up. We make a game key in your browser and give it free test ETH. Every buyer pays
+                0.0001 of it with the first offer: half goes into the stall's pot, half is stall rent nobody gets back.
+                A round takes about two minutes.
               </p>
             </div>
           )}
@@ -271,7 +287,13 @@ export default function App() {
               {!closed && (
                 <div className="haggle">
                   <div className="haggle-head">
-                    <h2>{hasDeal ? `Deal at ${paid ? naira(paid) : "your price"}` : shut || g.visit.left ? "The stall is closing" : "Make her an offer"}</h2>
+                    <h2>
+                      {hasDeal
+                        ? `Deal at ${paid ? naira(paid) : "your price"}`
+                        : shut || g.visit.left
+                          ? "The stall is closing"
+                          : "Make her an offer"}
+                    </h2>
                     {!shut && !hasDeal && !g.visit.left && (
                       <span className="left">
                         {offersLeft} of {MAX_OFFERS} offers left
@@ -322,7 +344,12 @@ export default function App() {
                     Offer {amountOk ? naira(amount) : ""} (sealed)
                   </button>
                   <div className="row">
-                    <button className="btn ghost" disabled={!canWalk} onClick={walk} title="Once per stall, after at least one offer">
+                    <button
+                      className="btn ghost"
+                      disabled={!canWalk}
+                      onClick={walk}
+                      title="Once per stall, after at least one offer"
+                    >
                       Walk away{g.visit.walked ? " (used)" : ""}
                     </button>
                     <button className="btn ghost" disabled={g.visit.offers === 0} onClick={settle}>
@@ -330,8 +357,9 @@ export default function App() {
                     </button>
                   </div>
                   <p className="fine">
-                    Walk away once: she calls you back only if your last offer was within {naira(band)} of her price. The lowest deal at the stall wins
-                    the pot{g.visit.offers === 0 ? "; your first offer pays the 0.0001 test ETH entry fee" : ""}.
+                    Walk away once: she calls you back only if your last offer was within {naira(band)} of her price.
+                    The lowest deal at the stall wins the pot
+                    {g.visit.offers === 0 ? "; your first offer pays the 0.0001 test ETH entry fee" : ""}.
                   </p>
                 </div>
               )}
@@ -371,7 +399,18 @@ export default function App() {
                 </div>
               )}
 
-              {closed && <Result stall={stall} notes={g.notes} paid={paid} me={g.address} goods={goods} closeTx={g.notes.closeTx ?? closeTx} again={again} busy={!!g.busy} />}
+              {closed && (
+                <Result
+                  stall={stall}
+                  notes={g.notes}
+                  paid={paid}
+                  me={g.address}
+                  goods={goods}
+                  closeTx={g.notes.closeTx ?? closeTx}
+                  again={again}
+                  busy={!!g.busy}
+                />
+              )}
             </>
           )}
 
@@ -390,32 +429,33 @@ export default function App() {
       <section className="how" id="how">
         <h2>Why this game could not exist before</h2>
         <p className="how-lede">
-          On a normal blockchain her last price would sit in public storage. Everybody would read it and offer exactly that. Here it is encrypted from the
-          moment it is drawn until the stall closes.
+          On a normal blockchain her last price would sit in public storage. Everybody would read it and offer exactly
+          that. Here it is encrypted from the moment it is drawn until the stall closes.
         </p>
         <div className="cards">
           <article>
             <span className="num">1</span>
             <h3>Her price is drawn onchain, already encrypted</h3>
             <p>
-              The contract asks the Zama Protocol for an encrypted random number. No person and no server picks it, and the wallet that opens the stall
-              cannot decrypt it.
+              The contract asks the Zama Protocol for an encrypted random number. No person and no server picks it, and
+              the wallet that opens the stall cannot decrypt it.
             </p>
           </article>
           <article>
             <span className="num">2</span>
             <h3>Your offer leaves your browser sealed</h3>
             <p>
-              The contract compares your encrypted offer with her encrypted price and stores an encrypted answer. Only your key can decrypt “deal” or
-              “no deal”. Other buyers learn nothing from your bargaining.
+              The contract compares your encrypted offer with her encrypted price and stores an encrypted answer. Only
+              your key can decrypt “deal” or “no deal”. Other buyers learn nothing from your bargaining.
             </p>
           </article>
           <article>
             <span className="num">3</span>
             <h3>At closing, everything is opened and checked</h3>
             <p>
-              Zama's key holders decrypt her price and the best deal and sign them. The contract checks those signatures before it accepts the result
-              and pays the pot to the lowest deal, so nobody can lie about what her price was.
+              Zama's key holders decrypt her price and the best deal and sign them. The contract checks those signatures
+              before it accepts the result and pays the pot to the lowest deal, so nobody can lie about what her price
+              was.
             </p>
           </article>
         </div>
@@ -502,8 +542,9 @@ function Result(p: {
       <p className="winner">
         {stall.best > 0 ? (
           <>
-            Best deal at this stall: <b>{naira(stall.best)}</b> by {iWon ? <b>you</b> : short(stall.bestBuyer)}, out of {stall.visitors}{" "}
-            {stall.visitors === 1 ? "buyer" : "buyers"}. {iWon ? <b>You won the pot: {pot(stall.pot)}.</b> : <>The pot of {pot(stall.pot)} went to them.</>}
+            Best deal at this stall: <b>{naira(stall.best)}</b> by {iWon ? <b>you</b> : short(stall.bestBuyer)}, out of{" "}
+            {stall.visitors} {stall.visitors === 1 ? "buyer" : "buyers"}.{" "}
+            {iWon ? <b>You won the pot: {pot(stall.pot)}.</b> : <>The pot of {pot(stall.pot)} went to them.</>}
           </>
         ) : (
           <>Nobody reached her price at this stall, so the pot of {pot(stall.pot)} moves to the next stall.</>
@@ -513,7 +554,12 @@ function Result(p: {
         <button className="btn primary big" onClick={p.again} disabled={p.busy}>
           Bargain again
         </button>
-        <a className="btn ghost" href={`https://x.com/intent/post?text=${encodeURIComponent(share)}&url=${encodeURIComponent(SITE)}`} target="_blank" rel="noreferrer">
+        <a
+          className="btn ghost"
+          href={`https://x.com/intent/post?text=${encodeURIComponent(share)}&url=${encodeURIComponent(SITE)}`}
+          target="_blank"
+          rel="noreferrer"
+        >
           Share on X
         </a>
       </div>
@@ -529,8 +575,8 @@ function Result(p: {
                 const honest = o.deal === o.amount! >= stall.floor;
                 return (
                   <li key={i} className={honest ? "ok" : "bad"}>
-                    {honest ? "✓" : "✗"} {naira(o.amount!)} got “{o.deal ? "deal" : "no deal"}”: it is {o.amount! >= stall.floor ? "at or above" : "below"}{" "}
-                    {naira(stall.floor)}.{" "}
+                    {honest ? "✓" : "✗"} {naira(o.amount!)} got “{o.deal ? "deal" : "no deal"}”: it is{" "}
+                    {o.amount! >= stall.floor ? "at or above" : "below"} {naira(stall.floor)}.{" "}
                     {o.tx && (
                       <a href={txUrl(o.tx)} target="_blank" rel="noreferrer">
                         sealed offer
@@ -542,7 +588,8 @@ function Result(p: {
             </ul>
           </li>
           <li>
-            <b>Your offers were sealed.</b> Open any “sealed offer” link above: the transaction carries ciphertext, not your number.
+            <b>Your offers were sealed.</b> Open any “sealed offer” link above: the transaction carries ciphertext, not
+            your number.
           </li>
           <li>
             <b>The opened price was signed by Zama's key holders and checked by the contract.</b>{" "}
@@ -574,11 +621,25 @@ function Result(p: {
   );
 }
 
-function Ledger({ stalls, me, now, onOpen, mineId }: { stalls: Stall[]; me: string | null; now: number; onOpen?: (id: number) => void; mineId: number | null }) {
+function Ledger({
+  stalls,
+  me,
+  now,
+  onOpen,
+  mineId,
+}: {
+  stalls: Stall[];
+  me: string | null;
+  now: number;
+  onOpen?: (id: number) => void;
+  mineId: number | null;
+}) {
   return (
     <section className="ledger" id="ledger">
       <h2>Today's market</h2>
-      <p className="how-lede">Every stall, read straight from the contract. A price shows only after its stall has closed.</p>
+      <p className="how-lede">
+        Every stall, read straight from the contract. A price shows only after its stall has closed.
+      </p>
       <div className="table">
         <div className="tr th">
           <span>Stall</span>
@@ -590,34 +651,42 @@ function Ledger({ stalls, me, now, onOpen, mineId }: { stalls: Stall[]; me: stri
           <span>Winner · pot</span>
         </div>
         {stalls.length === 0 && <div className="tr empty">Reading the market…</div>}
-        {stalls.map((s) => {
-          const goods = goodsFor(s);
-          const mine = !!me && s.bestBuyer.toLowerCase() === me.toLowerCase();
-          return (
-            <div className="tr" key={s.id}>
-              <span>#{s.id}</span>
-              <span>{goods.name}</span>
-              <span>{s.visitors}</span>
-              {s.closed ? (
-                <>
-                  <span>{naira(s.floor)}</span>
-                  <span>{s.best > 0 ? naira(s.best) : "no deal"}</span>
-                  <span>{s.best > 0 ? naira(s.best - s.floor) : "—"}</span>
-                  <span>{s.best > 0 ? `${mine ? "you" : short(s.bestBuyer)} · ${ethAmount(s.pot)}` : "carried over"}</span>
-                </>
-              ) : (
-                <span className="pending">
-                  {s.revealRequested ? "being opened" : s.closesAt > now ? `open · hidden · closes in ${clock(s.closesAt - now)}` : "closing time passed · still sealed"}
-                  {(s.revealRequested || s.closesAt <= now) && s.id !== mineId && onOpen && (
-                    <button className="link" onClick={() => onOpen(s.id)}>
-                      Open her price
-                    </button>
-                  )}
-                </span>
-              )}
-            </div>
-          );
-        })}
+        {stalls
+          .filter((s) => s.closed || s.visitors > 0 || s.closesAt > now) // a stall nobody visited before closing time is left out
+          .map((s) => {
+            const goods = goodsFor(s);
+            const mine = !!me && s.bestBuyer.toLowerCase() === me.toLowerCase();
+            return (
+              <div className="tr" key={s.id}>
+                <span>#{s.id}</span>
+                <span>{goods.name}</span>
+                <span>{s.visitors}</span>
+                {s.closed ? (
+                  <>
+                    <span>{naira(s.floor)}</span>
+                    <span>{s.best > 0 ? naira(s.best) : "no deal"}</span>
+                    <span>{s.best > 0 ? naira(s.best - s.floor) : "—"}</span>
+                    <span>
+                      {s.best > 0 ? `${mine ? "you" : short(s.bestBuyer)} · ${ethAmount(s.pot)}` : "carried over"}
+                    </span>
+                  </>
+                ) : (
+                  <span className="pending">
+                    {s.revealRequested
+                      ? "being opened"
+                      : s.closesAt > now
+                        ? `open · hidden · closes in ${clock(s.closesAt - now)}`
+                        : "closing time passed · still sealed"}
+                    {(s.revealRequested || s.closesAt <= now) && s.id !== mineId && onOpen && (
+                      <button className="link" onClick={() => onOpen(s.id)}>
+                        Open her price
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+            );
+          })}
       </div>
     </section>
   );

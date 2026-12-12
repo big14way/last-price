@@ -110,12 +110,17 @@ export async function readPrivate(w: Wallet, handles: string[]): Promise<(bigint
 
 export type Revealed = { floor: number; best: number; bestBuyer: string; cleartexts: string; proof: string };
 
-/** Asks Zama's KMS to decrypt values the contract has marked as public, with the signatures to prove it. */
-export async function readPublic(handles: [string, string, string]): Promise<Revealed> {
+/**
+ * Asks Zama's KMS to decrypt values the contract has marked as public, with the signatures to prove it.
+ * The handles are read again on every try: a node that is a block behind returns the handles from before the
+ * last offer, and those were never made public.
+ */
+export async function readPublic(getHandles: () => Promise<[string, string, string]>): Promise<Revealed> {
   const inst = await fhe();
   let last: unknown;
   for (let i = 0; i < 12; i++) {
     try {
+      const handles = await getHandles();
       const res = await inst.publicDecrypt(handles);
       const byKey = new Map(Object.entries(res.clearValues).map(([k, v]) => [k.toLowerCase(), v]));
       return {

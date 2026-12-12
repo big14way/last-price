@@ -149,16 +149,20 @@ export const eth = (wei: bigint) => Number(formatEther(wei)).toFixed(4);
 /** Gas money a new player needs before the first move. The faucet tops up to more than this. */
 export const MIN_BALANCE = 300_000_000_000_000n; // 0.0003 ETH: one entry fee plus a round of gas, with room
 
-export async function askFaucet(address: string): Promise<{ ok: boolean; reason?: string }> {
+/**
+ * Asks the faucet for gas money. With `open`, the faucet also opens a fresh stall at the same time and
+ * returns that transaction's hash, so a new player does not wait for two transactions in a row.
+ */
+export async function askFaucet(address: string, open = false): Promise<{ ok: boolean; reason?: string; openHash?: string }> {
   try {
     const r = await fetch("/api/faucet", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ address }),
+      body: JSON.stringify({ address, open }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, reason: j.error ?? `faucet answered ${r.status}` };
-    return { ok: true };
+    return { ok: true, openHash: typeof j.openHash === "string" ? j.openHash : undefined };
   } catch (e) {
     return { ok: false, reason: (e as Error).message };
   }
